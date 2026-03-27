@@ -1,0 +1,102 @@
+# Configuration
+
+PluginForge uses a YAML-based configuration system with three layers:
+
+1. **App Config** - Global application settings
+2. **Plugin Config** - Per-plugin settings
+3. **i18n** - Multilingual strings
+
+Missing config files are never an error - they produce empty defaults.
+
+## App Config
+
+**Path:** `config/app.yaml`
+
+```yaml
+app:
+  name: "MyApp"
+  version: "1.0.0"
+  description: "My application"
+  default_language: "de"
+
+plugins:
+  entry_point_group: "myapp.plugins"
+  enabled:
+    - "export"
+    - "analytics"
+  disabled:
+    - "experimental"
+```
+
+### Fields
+
+| Field | Description |
+|-------|-------------|
+| `app.name` | Application name |
+| `app.version` | Application version |
+| `app.default_language` | Default language for i18n (default: `"en"`) |
+| `plugins.entry_point_group` | Entry point group for plugin discovery |
+| `plugins.enabled` | List of enabled plugin names (if set, only these are loaded) |
+| `plugins.disabled` | List of disabled plugin names (always takes precedence) |
+
+### Enable/Disable Logic
+
+- If `enabled` is set, only listed plugins are loaded
+- `disabled` always takes precedence over `enabled`
+- If neither is set, all discovered plugins are loaded
+
+## Plugin Config
+
+**Path:** `config/plugins/{plugin_name}.yaml`
+
+Each plugin can have its own config file. The contents are passed to `plugin.init()` and available via `plugin.config`.
+
+```yaml
+# config/plugins/export.yaml
+formats:
+  - epub
+  - pdf
+pandoc_path: "/usr/bin/pandoc"
+pdf_engine: "xelatex"
+```
+
+Access in the plugin:
+
+```python
+class ExportPlugin(BasePlugin):
+    name = "export"
+
+    def activate(self) -> None:
+        self.formats = self.config.get("formats", ["pdf"])
+        self.pandoc = self.config.get("pandoc_path", "pandoc")
+```
+
+## i18n Config
+
+**Path:** `config/i18n/{lang}.yaml`
+
+See [i18n](i18n) for details.
+
+## Config Merge Logic
+
+```
+App-Config (config/app.yaml)
+  + Plugin-Config (config/plugins/{name}.yaml)  -> plugin.config
+  + i18n (config/i18n/{lang}.yaml)              -> pm.get_text()
+```
+
+The app config is available on each plugin via `plugin.app_config`. The plugin config via `plugin.config`. i18n is accessed separately through `PluginManager.get_text()`.
+
+## API
+
+### `load_yaml(path) -> dict`
+Load any YAML file. Returns empty dict if file is missing or invalid.
+
+### `load_app_config(config_path) -> dict`
+Load the main app config.
+
+### `load_plugin_config(config_dir, plugin_name) -> dict`
+Load config from `{config_dir}/plugins/{plugin_name}.yaml`.
+
+### `load_i18n(config_dir, lang) -> dict`
+Load i18n strings from `{config_dir}/i18n/{lang}.yaml`.
