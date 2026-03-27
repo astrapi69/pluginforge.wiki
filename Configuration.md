@@ -45,6 +45,16 @@ plugins:
 - `disabled` always takes precedence over `enabled`
 - If neither is set, all discovered plugins are loaded
 
+### Reloading Config
+
+Config is loaded once at startup. To reload at runtime:
+
+```python
+pm.reload_config()  # reloads app.yaml and clears i18n cache
+```
+
+Active plugins are not affected. For a full restart: `deactivate_all()` + `discover_plugins()`.
+
 ## Plugin Config
 
 **Path:** `config/plugins/{plugin_name}.yaml`
@@ -71,6 +81,22 @@ class ExportPlugin(BasePlugin):
         self.pandoc = self.config.get("pandoc_path", "pandoc")
 ```
 
+### Config Schema Validation
+
+Plugins can declare expected types for their config values:
+
+```python
+class ExportPlugin(BasePlugin):
+    name = "export"
+    config_schema = {
+        "pandoc_path": str,
+        "toc_depth": int,
+        "default_format": str,
+    }
+```
+
+If a config value has the wrong type (e.g. `toc_depth: "abc"` instead of `toc_depth: 2`), the plugin is skipped during initialization with a clear error message in `pm.get_load_errors()`. Missing keys are not an error.
+
 ## i18n Config
 
 **Path:** `config/i18n/{lang}.yaml`
@@ -87,6 +113,10 @@ App-Config (config/app.yaml)
 
 The app config is available on each plugin via `plugin.app_config`. The plugin config via `plugin.config`. i18n is accessed separately through `PluginManager.get_text()`.
 
+## Security
+
+Plugin names and language codes are validated before being used to construct file paths. Names containing path separators (`/`, `..`) are rejected with `InvalidPluginNameError`. See [Security](Security) for details.
+
 ## API
 
 ### `load_yaml(path) -> dict`
@@ -96,7 +126,7 @@ Load any YAML file. Returns empty dict if file is missing or invalid.
 Load the main app config.
 
 ### `load_plugin_config(config_dir, plugin_name) -> dict`
-Load config from `{config_dir}/plugins/{plugin_name}.yaml`.
+Load config from `{config_dir}/plugins/{plugin_name}.yaml`. Validates the plugin name.
 
 ### `load_i18n(config_dir, lang) -> dict`
-Load i18n strings from `{config_dir}/i18n/{lang}.yaml`.
+Load i18n strings from `{config_dir}/i18n/{lang}.yaml`. Validates the language code.

@@ -18,9 +18,17 @@ pm.discover_plugins()
 pm.mount_routes(app)
 ```
 
+### Custom Prefix
+
+The default prefix is `/api`. You can change it:
+
+```python
+pm.mount_routes(app, prefix="/v2/api")
+```
+
 ## Plugin Routes
 
-Plugins provide routes by overriding `get_routes()`:
+Plugins provide routes by overriding `get_routes()`. Plugins bring their own route structure via their routers:
 
 ```python
 from fastapi import APIRouter
@@ -30,7 +38,7 @@ class HelloPlugin(BasePlugin):
     name = "hello"
 
     def get_routes(self) -> list:
-        router = APIRouter()
+        router = APIRouter(prefix="/hello")
 
         @router.get("/greet")
         def greet():
@@ -44,13 +52,36 @@ class HelloPlugin(BasePlugin):
         return [router]
 ```
 
-## Route Prefix
-
-Each plugin's routes are mounted under `/api/plugins/{plugin_name}/`:
+With default prefix, routes are available at:
 
 ```
-GET /api/plugins/hello/greet  -> HelloPlugin.greet()
-GET /api/plugins/hello/info   -> HelloPlugin.info()
+GET /api/hello/greet  -> HelloPlugin.greet()
+GET /api/hello/info   -> HelloPlugin.info()
+```
+
+Plugins control their own URL structure. An export plugin can define routes like `/books/{book_id}/export/{format}` and they will be mounted under the prefix:
+
+```
+GET /api/books/{book_id}/export/pdf
+```
+
+## Health Endpoint
+
+You can expose a health endpoint using `pm.health_check()`:
+
+```python
+@app.get("/api/health")
+def health():
+    return pm.health_check()
+```
+
+Response:
+
+```json
+{
+    "export": {"status": "ok", "formats": ["epub", "pdf"]},
+    "grammar": {"status": "error", "error": "LanguageTool API unreachable"}
+}
 ```
 
 ## Error Handling
