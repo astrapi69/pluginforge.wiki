@@ -138,10 +138,35 @@ pm.register_hookspecs(my_hookspecs)
 ```
 
 #### `call_hook(hook_name: str, **kwargs) -> list`
-Call a named hook on all registered plugins. Returns a list of results. Logs a warning if the hook is not found.
+Call a named hook on all registered plugins. Returns a list of results. Logs a warning if the hook is not found. If any implementation throws, returns `[]`.
 
 ```python
 results = pm.call_hook("on_document_save", document=doc)
+```
+
+#### `call_hook_safe(hook_name: str, **kwargs) -> list`
+Call a hook, executing each implementation individually. Failed implementations are logged and skipped, others still execute. Recommended for non-critical hooks where partial results are acceptable.
+
+```python
+results = pm.call_hook_safe("on_document_save", document=doc)
+```
+
+### Introspection
+
+#### `get_plugin_hooks(name: str) -> list[str]`
+Return hook names implemented by a specific plugin. Useful for debugging and settings UIs.
+
+```python
+hooks = pm.get_plugin_hooks("export")
+# ["export_execute", "on_document_save"]
+```
+
+#### `get_all_hook_names() -> list[str]`
+Return all registered hook spec names.
+
+```python
+names = pm.get_all_hook_names()
+# ["on_startup", "on_shutdown", "on_document_save"]
 ```
 
 ### Extensions

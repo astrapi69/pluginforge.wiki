@@ -5,8 +5,10 @@
 - **Hot-reload**: `reload_plugin()` swaps plugins at runtime without app restart
 - **Extension points**: `get_extensions(type)` queries active plugins by interface
 - **Security**: path traversal prevention via plugin name validation, `InvalidPluginNameError`
+- **Plugin introspection**: `get_plugin_hooks()` and `get_all_hook_names()` for debugging and UIs
+- **Graceful degradation**: `call_hook_safe()` catches individual hook failures, `call_hook()` now catches exceptions
 - Alembic migration paths are resolved to prevent symlink traversal
-- 153 tests, 92% coverage
+- 162 tests, 93% coverage
 
 ## v0.3.0
 
