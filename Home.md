@@ -20,6 +20,7 @@ PluginForge wraps [pluggy](https://pluggy.readthedocs.io/) and adds the layers t
 - [Security](Security) - Path traversal prevention and plugin name validation
 - [Examples](Examples) - Complete example application
 - [Changelog](Changelog) - Version history
+- [Roadmap](Roadmap) - Planned features and ideas
 
 ## Architecture Overview
 
