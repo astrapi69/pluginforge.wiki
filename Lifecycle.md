@@ -1,111 +1,144 @@
 # Lifecycle
 
-PluginForge manages plugin lifecycle through three phases: **init**, **activate**, and **deactivate**.
+PluginForge manages plugin lifecycle through several gated phases between **discovered** and **active**. The v0.6.0 work introduced structured per-phase diagnostics (`PluginError` with `phase`, `FilterReason` for skip-paths); v0.7.0 added the `identity_check` phase.
 
 ## State Machine
 
 ```
-                                       pre_activate()
-                                            |
-[Discovered] --> init() --> [Initialized] --+--> activate() --> [Active]
-                  |                         |                      |
-             config_schema              (rejected)          deactivate()
-              validation                    |                      |
-                                      [Skipped]             [Deactivated]
-                                                                   |
-                                                          reload_plugin()
-                                                                   |
-                                                            [Re-Active]
+[Discovered]
+    |
+    +--> identity_check  (v0.7.0)        --> filter: wrong_application | warn (deprecation)
+    |
+    +--> version_check                   --> filter: incompatible_api_version |
+    |                                              incompatible_app_version | warn
+    |
+    +--> dependency_check                --> filter: dependency_unmet
+    |
+    +--> init()                          --> filter: load_failed (on raise or config_schema fail)
+    |
+    +--> pre_activate (if configured)    --> filter: pre_activate_rejected (False return)
+    |                                       | filter: load_failed (raised)
+    |
+    +--> activate()                      --> filter: load_failed (on raise)
+                                                |
+                                          [Active]
+                                                |
+                                          refresh_config()      <-- config snapshot replaced
+                                                |               <-- on_config_changed(old, new) fired
+                                          [Active, new config]
+                                                |
+                                          deactivate()
+                                                |
+                                          [Deactivated]
+                                                |
+                                          reload_plugin() | rediscover()
+                                                |
+                                          [Re-Active or Removed]
 ```
+
+Each gate that filters a plugin records a `PluginError(phase=..., severity=...)` in `DiscoveryResult.errors` and sets `PluginState.filter_reason`. See [Discovery and Dependencies](Discovery-and-Dependencies) for the full taxonomy.
 
 ## Phases
 
-### 1. Init
+### 1. Identity check *(v0.7.0)*
 
-`plugin.init(app_config, plugin_config)` is called first. The plugin receives both the global app config and its own plugin-specific config.
+When the host has declared `app_id` and the plugin has declared `target_application`:
+- Match -> proceed
+- Mismatch -> filter with `wrong_application`, `PluginError(phase="identity_check", severity="error")`
 
-**What happens at this point:**
-- `self.app_config` is set to the global app configuration
-- `self.config` is set to the plugin-specific config from `config/plugins/{name}.yaml`
-- If `config_schema` is defined, config values are type-checked
-- The plugin is tracked as "initialized" but not yet "active"
-- No hooks are registered yet - the plugin cannot receive hook calls
+When the plugin has not declared `target_application`:
+- v0.7.0 emits a deprecation warning regardless of host adoption (`PluginError(severity="warning")`, plugin still activates).
+- v0.8.0 will convert this to a hard filter (`missing_target_application`) for hosts that have adopted `app_id`. Hosts that have not adopted `app_id` remain permissive.
 
-**If init() fails:** The plugin is skipped entirely. The error is logged and reported in `get_load_errors()`. Other plugins are not affected.
+See [BasePlugin](BasePlugin#application-identity-v070) for the full behavior matrix.
 
-**If config_schema validation fails:** Same as init failure. Example: `toc_depth: "abc"` when `config_schema = {"toc_depth": int}`.
+### 2. Version check
 
-### 2. Pre-Activate Check
+`api_version` and `min_app_version` are compared against the manager's `api_version` and `app_version`. Severity is configured per check (`api_version_severity`, `app_version_severity`):
+- `"warning"` (api_version default): log and proceed; warning is still recorded in `DiscoveryResult.errors`.
+- `"error"` (app_version default, when `app_version` is set): filter with `incompatible_api_version` or `incompatible_app_version`.
 
-If a `pre_activate` callback is configured on the PluginManager, it is called with `(plugin, plugin_config)` before activation. If it returns `False`, the plugin is skipped.
+When `app_version` is not set on the manager, `min_app_version` is ignored regardless of plugin declarations.
 
-**What you can check here:**
-- License validation (is this premium plugin licensed?)
-- Permission checks (does the user have access to this plugin?)
-- Environment checks (are required external services available?)
+### 3. Dependency check
 
-```python
-def check_license(plugin, config):
-    if plugin.name in premium_plugins:
-        return validate_license(plugin.name)
-    return True
+`depends_on` targets are resolved against the discovered set. Missing dependencies filter the dependent plugin with `PluginError(phase="dependency_check", severity="error")` and `filter_reason="dependency_unmet"`. Circular dependencies raise `CircularDependencyError` at sort time.
 
-pm = PluginManager("config/app.yaml", pre_activate=check_license)
-```
+### 4. Init
 
-**If rejected:** Plugin is not activated, not registered with pluggy, and the rejection is reported in `get_load_errors()`.
+`plugin.init(app_config, plugin_config)` is called. The plugin receives both the global app config and its plugin-specific config from YAML. The default implementation stores both as `self.app_config` and `self.config`.
 
-### 3. Activate
+**On failure (raise or config_schema validation):** filter with `PluginError(phase="activation", severity="error")` and `filter_reason="load_failed"`. The underlying exception is preserved in `PluginError.cause`.
 
-`plugin.activate()` is called after successful init and pre-activate check.
+### 5. Pre-activate check
 
-**What happens at this point:**
-- The plugin is registered with pluggy - its `@hookimpl` methods become callable
-- The plugin is tracked as "active"
-- `self.config` and `self.app_config` are available
-- This is where plugins should start services, open connections, or register resources
+If a `pre_activate` callback is configured on the `PluginManager`, it is called with `(plugin, plugin_config)` before activation.
 
-```python
-def activate(self) -> None:
-    self.connection = create_connection(self.db_url)
-    self.cache = {}
-```
+- `False` return -> filter with `filter_reason="pre_activate_rejected"`, `PluginError(phase="pre_activate", cause=None)`. Plugin not registered with pluggy.
+- Raised exception -> filter with `filter_reason="load_failed"`, `PluginError(phase="pre_activate", cause=<exception>)`. Distinguishable from the `False` return case via the `cause` field (see v0.6.0 design doc).
 
-**If activate() fails:** The plugin is unregistered from pluggy, error logged, reported in `get_load_errors()`.
+Common uses: license validation, permission checks, environment checks.
 
-### 4. Deactivate
+### 6. Activate
 
-`plugin.deactivate()` is called during shutdown or when explicitly deactivating a plugin.
+`plugin.activate()` is called after init and pre-activate. The plugin is registered with pluggy; its `@hookimpl` methods become callable.
 
-**What happens:**
-- `deactivate()` is called on the plugin
-- The plugin is unregistered from pluggy - its `@hookimpl` methods are no longer called
-- The plugin is removed from the active list
+**On failure:** filter with `PluginError(phase="activation", severity="error")`, `filter_reason="load_failed"`. Plugin is unregistered from pluggy.
+
+### 7. Deactivate
+
+`plugin.deactivate()` is called on shutdown or explicit deactivation. The plugin is unregistered from pluggy; the active list no longer contains it.
+
+`deactivate_all()` processes plugins in reverse activation order (LIFO) so dependents are deactivated before their dependencies.
+
+**On failure:** the error is logged, but deactivation continues. Plugin is considered deactivated even if `deactivate()` raised. One broken plugin does not block shutdown.
+
+### 8. Config refresh *(v0.6.0)*
+
+`plugin.on_config_changed(old, new)` is called when `PluginManager.refresh_config()` replaces the app-config snapshot. See "Live config refresh" below.
+
+## Live config refresh *(v0.6.0)*
 
 ```python
-def deactivate(self) -> None:
-    if self.connection:
-        self.connection.close()
-    self.cache.clear()
+errors = pm.refresh_config(new_app_config)  # or refresh_config() to reload app.yaml
 ```
 
-**If deactivate() fails:** The error is logged, but deactivation continues. The plugin is considered deactivated even if `deactivate()` threw an exception. This prevents one broken plugin from blocking shutdown of the entire application.
+Flow:
 
-**Reverse order:** `deactivate_all()` processes plugins in reverse activation order (LIFO). If plugin B depends on plugin A, B is deactivated before A. This ensures dependencies are still available when a plugin's `deactivate()` runs.
+1. Manager's `_app_config` is replaced with the new dict (or reloaded from disk if no argument).
+2. i18n cache is refreshed (only if reloading from disk).
+3. For each active plugin: `plugin.app_config` reference is reassigned to the new dict.
+4. For each active plugin: `plugin.on_config_changed(old, new)` is called.
+5. Any exception from `on_config_changed` produces a `PluginError(phase="config_refresh", severity="error")`. The error is collected but does not stop other plugins from being notified. Returned to the caller as `list[PluginError]`.
 
-## Deactivation Failure Scenarios
+**Semantics:** lazy. Plugins read `self.config` and `self.app_config` at handler-call time, so changes to the snapshot affect future operations automatically. The `on_config_changed` hook is opt-in for plugins that need to react actively (cache invalidation, reconnecting services, log level changes).
 
-| Scenario | Behavior |
-|----------|----------|
-| `deactivate()` raises exception | Error logged, plugin still removed from active list |
-| Plugin has dependent plugins | Dependents are deactivated first (LIFO order) |
-| `deactivate()` hangs | No timeout mechanism - plugin blocks shutdown |
-| Plugin was never activated | `deactivate_plugin()` returns `False`, no error |
-| Multiple failures during `deactivate_all()` | Each error is logged, all plugins are processed |
+**In-flight work:** the new config applies to future operations, not in-flight ones. Stateful plugins (job managers, open connections) should be designed to either drain or accept that ongoing work uses the old config.
 
-## Hot-Reload
+See [PluginManager#refresh_config](PluginManager) and the v0.6.0 design doc for the full rationale.
 
-`reload_plugin(name)` performs a full cycle:
+## Entry-point rediscovery *(v0.6.0)*
+
+```python
+diff = pm.rediscover()
+```
+
+Flow:
+
+1. Invalidate `importlib` and `importlib.metadata` caches so newly-installed distributions become visible.
+2. Re-read entry points from the configured group.
+3. Diff against currently active plugins.
+4. **Removed names** (active before, no longer discoverable): full `deactivate()` cycle, unregister from pluggy.
+5. **Added names** (newly discovered): full activation pipeline (identity, version, dependency checks, init, pre-activate, activate). These produce per-plugin `PluginState` entries in `diff.states`.
+6. **Unchanged names**: untouched. Module code is **not** reloaded; use `reload_plugin(name)` for that.
+
+The returned `DiscoveryDiff` has `added`, `removed`, `unchanged`, `states` (for newly-discovered names only), and `errors`.
+
+Canonical use case: picking up a plugin installed mid-process (`poetry install` in another shell) without restarting the host application.
+
+## Hot-reload of a single plugin
+
+`reload_plugin(name)` performs a full cycle on one plugin:
 
 1. `deactivate()` the running plugin
 2. Unregister from pluggy
@@ -116,28 +149,32 @@ def deactivate(self) -> None:
 7. Register with pluggy
 8. `activate()` the new instance
 
-```python
-pm.reload_plugin("export")
-```
+The old plugin instance is discarded. State held in the old instance is lost; if you need persistent state across reloads, store it externally.
 
-**Important:** The old plugin instance is discarded. Any state held in the old instance is lost. If you need persistent state across reloads, store it externally (database, file, etc.).
+Distinct from `rediscover()`: `reload_plugin` re-imports module code for an existing plugin; `rediscover` re-reads entry points but does not touch existing plugins' code.
 
-## Error Handling Summary
+## Error handling summary
 
-Each lifecycle phase is wrapped in error handling:
+Each lifecycle phase is wrapped in error handling. The structured outcome is recorded in `PluginError` and `PluginState`:
 
-| Phase | On Error |
-|-------|----------|
-| `init()` | Plugin skipped, error logged, reported in `get_load_errors()` |
-| `config_schema` | Plugin skipped, error logged, reported in `get_load_errors()` |
-| `pre_activate` | Plugin skipped, reported in `get_load_errors()` |
-| `activate()` | Plugin unregistered from pluggy, error logged, reported in `get_load_errors()` |
-| `deactivate()` | Error logged, continues with remaining plugins |
-| Hook execution | Error logged, other hooks still execute (see [Graceful Degradation](#graceful-degradation)) |
+| Phase | On failure | `filter_reason` | `PluginError.phase` |
+|-------|------------|-----------------|---------------------|
+| identity check (v0.7.0) | Mismatch | `wrong_application` | `identity_check` |
+| identity check (v0.7.0) | Plugin missing `target_application` | None (warning only) | `identity_check`, `severity="warning"` |
+| version check | `api_version_severity="error"` and mismatch | `incompatible_api_version` | `version_check` |
+| version check | `app_version_severity="error"` and below `min_app_version` | `incompatible_app_version` | `version_check` |
+| dependency check | Missing target in `depends_on` | `dependency_unmet` | `dependency_check` |
+| init / config_schema | Raise or schema mismatch | `load_failed` | `activation` |
+| pre_activate | Return `False` | `pre_activate_rejected` | `pre_activate` (cause=None) |
+| pre_activate | Raised exception | `load_failed` | `pre_activate` (cause=`<exception>`) |
+| activate | Raise | `load_failed` | `activation` |
+| deactivate | Raise | (logged, plugin still removed) | n/a |
+| on_config_changed | Raise | (collected in `refresh_config` return) | `config_refresh` |
+| hook execution | Raise | (logged, other hooks still execute) | n/a |
 
 Errors in one plugin never prevent other plugins from being processed.
 
-## Graceful Degradation
+## Graceful degradation
 
 When calling hooks, a single plugin's hook implementation can fail without affecting others:
 
@@ -149,53 +186,70 @@ results = pm.call_hook("on_save", document=doc)
 results = pm.call_hook_safe("on_save", document=doc)
 ```
 
-`call_hook_safe()` is recommended for non-critical hooks where partial results are acceptable (notifications, analytics, etc.). Use `call_hook()` for critical hooks where all-or-nothing semantics are needed.
+`call_hook_safe()` is recommended for non-critical hooks where partial results are acceptable. Use `call_hook()` for critical hooks where all-or-nothing semantics are needed.
 
-## PluginLifecycle Class
+## PluginLifecycle class
 
 The `PluginLifecycle` class tracks state internally:
 
 ```python
 lifecycle = PluginLifecycle()
 
-# Init
-lifecycle.init_plugin(plugin, app_config, plugin_config)  # -> bool
-
-# Activate
-lifecycle.activate_plugin(plugin)   # -> bool
+# Init / Activate / Deactivate (each returns bool)
+lifecycle.init_plugin(plugin, app_config, plugin_config)
+lifecycle.activate_plugin(plugin)
+lifecycle.deactivate_plugin(plugin)
 
 # Query
-lifecycle.is_active("export")       # -> bool
-lifecycle.get_plugin("export")      # -> BasePlugin | None
-lifecycle.get_active_plugins()      # -> list[BasePlugin]
+lifecycle.is_active("export")        # -> bool
+lifecycle.get_plugin("export")       # -> BasePlugin | None
+lifecycle.get_active_plugins()       # -> list[BasePlugin]
 
-# Deactivate
-lifecycle.deactivate_plugin(plugin) # -> bool
-lifecycle.deactivate_all()          # reverse order
+# Last-error retrieval (v0.6.0) - lets the manager populate PluginError.cause
+lifecycle.get_last_error("export")   # -> Exception | None
+
+# Bulk deactivate in reverse order
+lifecycle.deactivate_all()
 
 # Remove (used during hot-reload)
-lifecycle.remove_plugin("export")   # clears all tracking
+lifecycle.remove_plugin("export")    # clears all tracking
 ```
 
-All methods return `bool` to indicate success or failure.
+`get_last_error(name)` was added in v0.6.0 so the manager can preserve the underlying exception cause when building `PluginError` from a failed `init_plugin` / `activate_plugin` call. The bool return on those methods is preserved for back-compat; the exception is available via this side-channel.
 
-## Typical Flow
+Plugin activation is dispatched by the manager via `_activate_with_states` (renamed from the pre-v0.6.0 `_activate_ordered`). The new name reflects that the method also builds the structured `DiscoveryResult` along the way.
+
+## Typical flow
 
 ```python
-pm = PluginManager("config/app.yaml")
-pm.discover_plugins()       # init + activate all discovered plugins
+pm = PluginManager(
+    "config/app.yaml",
+    app_version="1.5.0",   # enables min_app_version gating
+    app_id="my-app",       # enables target_application gating (v0.7.0)
+)
 
-# Check what failed
-for name, error in pm.get_load_errors().items():
-    print(f"Plugin '{name}': {error}")
+result = pm.discover_plugins()   # full activation pipeline
+
+# Inspect outcomes
+for name, reason in result.filtered_out().items():
+    print(f"  {name}: {reason}")
+for err in result.errors:
+    print(f"  {err.severity.upper()} {err.name} [{err.phase}]: {err.user_facing_message}")
 
 # ... application runs ...
 
-pm.reload_plugin("export")  # hot-reload during development
+# Live config refresh
+pm.refresh_config()                 # reload from disk + notify plugins
 
-# ... application continues ...
+# Pick up newly-installed plugins
+diff = pm.rediscover()
+print(f"Added: {diff.added}; Removed: {diff.removed}")
 
-pm.deactivate_all()         # deactivate in reverse order
+# Hot-reload during development
+pm.reload_plugin("export")
+
+# Shutdown
+pm.deactivate_all()
 ```
 
 ## Introspection
@@ -203,11 +257,8 @@ pm.deactivate_all()         # deactivate in reverse order
 Query which hooks a plugin implements or which hook specs are registered:
 
 ```python
-# Which hooks does the "export" plugin implement?
 hooks = pm.get_plugin_hooks("export")
-# ["export_execute", "on_document_save"]
-
-# Which hook specs are registered?
 all_hooks = pm.get_all_hook_names()
-# ["on_startup", "on_shutdown", "on_document_save", "export_execute"]
 ```
+
+See [PluginManager](PluginManager) for the full method list and related types.
