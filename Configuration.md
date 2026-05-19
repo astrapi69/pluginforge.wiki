@@ -33,7 +33,7 @@ plugins:
 | Field | Description |
 |-------|-------------|
 | `app.name` | Application name |
-| `app.version` | Application version |
+| `app.version` | Application version. Hosts that want `min_app_version` enforcement (v0.6.0) typically pass this value through to `PluginManager(app_version=...)`; PluginForge does not read it automatically. |
 | `app.default_language` | Default language for i18n (default: `"en"`) |
 | `plugins.entry_point_group` | Entry point group for plugin discovery |
 | `plugins.enabled` | List of enabled plugin names (if set, only these are loaded) |
@@ -47,13 +47,15 @@ plugins:
 
 ### Reloading Config
 
-Config is loaded once at startup. To reload at runtime:
+Config is loaded once at startup. Two reload paths since v0.6.0:
 
 ```python
-pm.reload_config()  # reloads app.yaml and clears i18n cache
+pm.reload_config()       # reloads app.yaml and clears i18n cache; active plugins NOT notified
+pm.refresh_config()      # v0.6.0: reloads app.yaml AND notifies active plugins via on_config_changed
+pm.refresh_config(new_dict)  # v0.6.0: replace snapshot directly + notify
 ```
 
-Active plugins are not affected. For a full restart: `deactivate_all()` + `discover_plugins()`.
+Use `reload_config()` when only the i18n cache needs refreshing and plugins do not need to react. Use `refresh_config()` for live config updates where plugins should react (cache invalidation, reconnects, etc.). For a full restart: `deactivate_all()` + `discover_plugins()`. See [PluginManager#refresh_config](PluginManager#refresh_config) and [Lifecycle#live-config-refresh-v060](Lifecycle#live-config-refresh-v060) for the full flow.
 
 ## Plugin Config
 
