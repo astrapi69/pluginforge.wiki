@@ -91,6 +91,8 @@ pm.deactivate_all()
 
 `app_id` is the host application's identifier. When set, plugins declaring `target_application` are validated against it; mismatches refuse to activate. When `None` (the default), identity is not validated and behavior is identical to v0.6.x.
 
+> **Note:** `app_id` is passed explicitly by the host application at `PluginManager` construction time, not auto-read from the YAML config. This mirrors how `app_version` works in v0.6.0 - both are runtime parameters owned by the host, separate from the declarative `app.*` fields in the YAML. See [Configuration](Configuration) for details on the YAML / constructor split.
+
 ## Project Structure
 
 A typical project using PluginForge:
