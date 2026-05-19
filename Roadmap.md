@@ -1,76 +1,62 @@
 # Roadmap
 
-Features that have been discussed but not yet implemented. Contributions welcome.
+This page tracks committed directions, future themes, and completed work. It is not an issue index. When a roadmap item becomes concrete, a GitHub issue is opened with a fresh number; until then, entries here are descriptive only.
 
-## v0.6.0 - Semantic Versioning
+## Committed direction
 
-### #20 - Semantic Versioning with Labels and Version Ranges
+### v0.8.0 - Hard application-identity enforcement
 
-Plugin dependencies currently use plain names (`depends_on = ["export"]`). This should support version constraints:
+Convert the v0.7.0 `target_application` deprecation warning into a hard filter (`FilterReason.missing_target_application`) when the host has adopted `app_id`. Permissive semantics for hosts that have not adopted `app_id` are preserved: those hosts continue to load all plugins without identity validation, mirroring v0.6.0's `min_app_version` / `app_version` pattern.
 
-```python
-depends_on = [("export", ">=1.0.0")]
-```
+**Timeline:** no committed date. Gated on ecosystem adoption signal from consumers like Bibliogon and AdaptivLearner; v0.8.0 ships once enough plugins in the wild declare `target_application` that the hard-filter transition is not disruptive.
 
-Version strings with labels like `1.0.0-beta`, `2.0.0-rc.1` should be correctly compared. This affects both `depends_on` and `api_version` compatibility checks.
+**Reference:** [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md), Decision 4 (Migration).
 
-**Scope:** New version comparison module, changed `depends_on` structure, updated dependency resolution.
+## Future direction (no scheduling)
 
-### #26 - Transitive Dependencies and Cross-Plugin Extension Access
+Themes worth pursuing if downstream demand surfaces. None of these have an assigned issue or release.
 
-When Plugin C depends on Plugin B, and B depends on A, C should be able to access A's extensions. The topological sort already handles load order, but there is no API to query extensions from a specific dependency.
+### Semantic-versioning dependencies
 
-**Scope:** Design how `pm.get_extensions()` interacts with dependency chains. Possibly `plugin.get_dependency("export")` accessor.
+Plugin `depends_on` currently uses plain names (`depends_on = ["export"]`). A natural extension is version-constrained dependencies (`depends_on = [("export", ">=1.0.0")]`) with proper semver-with-label comparison. Would touch the dependency-resolution module, `depends_on` schema, and `api_version` compatibility logic.
 
-## Future - Extension Metadata
+### Transitive extension access
 
-### #18 - Extension Metadata on Hook Implementations
+When plugin C depends on plugin B which depends on A, C should be able to query A's extensions. The topological sort already handles load order; an explicit accessor like `plugin.get_dependency("export")` or scoped `pm.get_extensions(point, depended_by=plugin)` would expose the relationship at runtime.
 
-Standardized metadata on hook implementations (priority, description, version). Pluggy does not natively support custom attributes on `@hookimpl`, so this would need a wrapper or registry:
+### Extension-implementation metadata
 
-```python
-@hookimpl(priority=10, description="EPUB export")
-def export_execute(self, book, fmt): ...
-```
+Standardized metadata on `@hookimpl` (priority, description, version) for marketplaces, settings UIs, and conflict resolution. Pluggy does not natively support custom attributes; would need a wrapper decorator and a metadata registry on `PluginManager`.
 
-**Scope:** Custom decorator wrapping pluggy's `@hookimpl`, metadata registry on PluginManager.
+### Plugin source/safety analysis
 
-## Future - Security
+Static analysis of plugin code before activation (AST scan for dangerous imports like `os.system`, `subprocess`, `eval`). Essential for a plugin marketplace where untrusted plugins are installed. Configurable allow/deny lists; integration into the discovery pipeline.
 
-### #19 - Plugin Source/Safety Analysis
+### Async lifecycle
 
-Static analysis of plugin code before loading. Check for dangerous imports (`os.system`, `subprocess`, `eval`). Essential for a plugin marketplace where untrusted plugins are installed.
+`activate()` / `deactivate()` as `async def` for hosts that want native asyncio integration. Currently sync. Adds complexity to the lifecycle state machine and hookspec interactions; reconsider when an application requires it. Noted as Not Planned below until a concrete need surfaces.
 
-**Scope:** AST analysis module, configurable allow/deny lists, integration into discovery pipeline.
+## Deferred / superseded
+
+### v0.6.0 - Semantic-versioning plan
+
+The v0.6.0 milestone in the wiki Roadmap originally tracked semver-with-labels dependencies and transitive extension access. **Superseded.** v0.6.0 instead shipped as the plugin lifecycle release (`PluginError` / `PluginState` / `DiscoveryResult` / `DiscoveryDiff` primitives, `rediscover()`, `refresh_config()`, version gating, `on_config_changed`). The semver and transitive-extension topics remain deferred with no committed timeline; they appear above in "Future direction" as themes for potential future work.
 
 ## Completed
 
-| # | Feature | Version |
-|---|---------|---------|
-| 1 | Configurable route prefix | v0.3.0 |
-| 2 | BasePlugin.get_frontend_manifest() | v0.3.0 |
-| 3 | mount_routes prefix passthrough | v0.3.0 |
-| 4 | deactivate unregisters from pluggy | v0.3.0 |
-| 5 | list_available_plugins() | v0.3.0 |
-| 6 | pre_activate callback | v0.3.0 |
-| 7 | reload_config() | v0.3.0 |
-| 8 | register_plugin(instance) | v0.3.0 |
-| 9 | get_load_errors() | v0.3.0 |
-| 10 | api_version compatibility check | v0.3.0 |
-| 11 | Config schema validation | v0.3.0 |
-| 12 | Plugin health checks | v0.3.0 |
-| 13 | Extension points pattern | v0.4.0 |
-| 14 | Hot-reload | v0.4.0 |
-| 15 | Path traversal prevention | v0.4.0 |
-| 16 | get_extensions() | v0.4.0 |
-| 21 | Example app | Bibliogon |
-| 22 | Lifecycle documentation | v0.5.0 |
-| 23 | Robust deactivate with docs | v0.5.0 |
-| 24 | Plugin introspection API | v0.5.0 |
-| 25 | Graceful degradation | v0.5.0 |
+| Version | Feature |
+|---------|---------|
+| v0.7.0 | Application identity gating: `target_application` on `BasePlugin`, `app_id` on `PluginManager`, `FilterReason.wrong_application`, `ErrorPhase.identity_check`, v0.7.0 deprecation warning path |
+| v0.6.1 | Packaging hygiene: PEP 621 `[project]` table migration, removed broken `[fastapi]` / `[alembic]` extras, Development Status bumped to Beta |
+| v0.6.0 | Plugin lifecycle: `PluginError` / `PluginState` / `DiscoveryResult` / `DiscoveryDiff` primitives, `rediscover()`, `refresh_config()` + `on_config_changed`, `api_version` + `min_app_version` version gating with severity, `pluginforge.utils.config_diff` |
+| v0.5.0 | Plugin introspection (`get_plugin_hooks`, `get_all_hook_names`), graceful degradation (`call_hook_safe`), robust deactivate, lifecycle documentation refresh |
+| v0.4.0 | Hot-reload (`reload_plugin`), extension points (`get_extensions`), path-traversal prevention, plugin introspection foundation |
+| v0.3.0 | Config schema validation, plugin health checks, `register_plugin` (single instance), `get_load_errors`, `pre_activate` callback, `api_version` check, `reload_config`, configurable route prefix, `get_frontend_manifest`, `list_available_plugins` |
+| v0.2.0 | pluggy `^1.5.0` minimum, restore `app_config` on instance, document BasePlugin + pluggy integration |
+| v0.1.0 | Initial release: `BasePlugin`, `PluginManager`, YAML config, entry-point discovery, dependency resolution, lifecycle, FastAPI routes (optional), Alembic migrations (optional), i18n |
 
-## Not Planned
+## Not planned
 
-| # | Feature | Reason |
-|---|---------|--------|
-| 17 | Async lifecycle | No current need, adds complexity. Reconsider when an app requires it. |
+| Topic | Reason |
+|-------|--------|
+| Async lifecycle (`async def activate`) | No current need; adds complexity to lifecycle state machine and hookspec interactions. Reconsider when an application requires it. Cross-listed in "Future direction" if demand surfaces. |
