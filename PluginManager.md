@@ -1,6 +1,6 @@
 # PluginManager
 
-`PluginManager` is the central class that orchestrates configuration, discovery, lifecycle, and hooks.
+`PluginManager` is the central class that orchestrates configuration, discovery, lifecycle, hooks, and (since v0.6.0) live config refresh and entry-point rediscovery.
 
 ## Constructor
 
@@ -9,20 +9,24 @@ PluginManager(
     config_path: str = "config/app.yaml",
     pre_activate: Callable[[BasePlugin, dict], bool] | None = None,
     api_version: str = "1",
+    app_version: str | None = None,
+    api_version_severity: Literal["warning", "error"] = "warning",
+    app_version_severity: Literal["warning", "error"] = "error",
+    app_id: str | None = None,
 )
 ```
 
 | Parameter | Description |
 |-----------|-------------|
-| `config_path` | Path to app.yaml configuration file |
-| `pre_activate` | Optional callback `(plugin, config) -> bool` called before activation. Return `False` to reject a plugin. |
-| `api_version` | Current hook spec version. Plugins with a different `api_version` will log a warning but still load. |
+| `config_path` | Path to `app.yaml` configuration file |
+| `pre_activate` | Optional callback `(plugin, config) -> bool` called before activation. Return `False` to reject a plugin (filter reason: `pre_activate_rejected`). |
+| `api_version` | Current hook spec version. Plugins with a different `api_version` are gated by `api_version_severity`. |
+| `app_version` | Host application version. When set, plugins declaring `min_app_version` are gated against this minimum (v0.6.0). When `None`, `min_app_version` declarations are ignored. |
+| `api_version_severity` | `"warning"` (default) logs and proceeds on `api_version` mismatch; `"error"` filters with `incompatible_api_version`. (v0.6.0) |
+| `app_version_severity` | `"error"` (default) filters when `app_version < min_app_version` with `incompatible_app_version`; `"warning"` logs and proceeds. (v0.6.0) |
+| `app_id` | Host application identifier. When set, plugins declaring `target_application` are validated against this value; mismatches filter with `wrong_application` (v0.7.0). When `None`, plugin identity claims are not validated (back-compat). |
 
-On creation, the manager:
-1. Loads the app config from `config_path`
-2. Creates a pluggy.PluginManager with the `entry_point_group` from config
-3. Initializes the lifecycle tracker
-4. Initializes i18n with the `default_language` from config
+On creation, the manager loads `app.yaml`, creates a `pluggy.PluginManager` with the configured `entry_point_group`, initializes the lifecycle tracker, and initializes i18n with the configured `default_language`.
 
 ## Methods
 
@@ -35,52 +39,62 @@ Returns the loaded application configuration.
 Loads and returns the config for a specific plugin from `config/plugins/{name}.yaml`.
 
 #### `reload_config() -> None`
-Reload application config from disk. Reloads `app.yaml` and clears the i18n cache. Active plugins are not affected - call `deactivate_all()` + `discover_plugins()` to fully restart with new config.
+Reload `app.yaml` from disk and clear the i18n cache. Active plugins are not notified. For an in-place update that notifies plugins, use `refresh_config()` instead.
+
+#### `refresh_config(new_app_config: dict | None = None) -> list[PluginError]` *(v0.6.0)*
+Replace the app-config snapshot and notify each active plugin via the `on_config_changed(old, new)` hook. With no argument, reloads `app.yaml` from disk and refreshes i18n. With an explicit dict, replaces the snapshot directly.
+
+Returns a list of `PluginError` entries from plugins whose `on_config_changed` raised. Failures do not stop other plugins from being notified.
 
 ```python
-pm.reload_config()
+errors = pm.refresh_config({"app": {"name": "Renamed"}, "plugins": {"enabled": ["export"]}})
+for e in errors:
+    print(f"{e.name}: {e.user_facing_message}")
 ```
+
+See [Lifecycle](Lifecycle) for the full notification flow.
 
 ### Discovery and Registration
 
 #### `list_available_plugins() -> list[str]`
 Return names of all discoverable plugins from entry points without loading them. Useful for settings UIs.
 
-```python
-available = pm.list_available_plugins()
-# ["export", "analytics", "grammar"]
-```
-
-#### `discover_plugins() -> None`
-Full automatic pipeline:
+#### `discover_plugins() -> DiscoveryResult` *(return type since v0.6.0)*
+Full automatic discovery pipeline:
 1. Load plugins from entry points
-2. Filter by enabled/disabled config
-3. Check and skip plugins with missing dependencies
-4. Topologically sort by dependencies
-5. Init and activate each plugin
+2. Filter by `enabled` / `disabled` config
+3. Check identity (v0.7.0), api_version, app_version, dependencies
+4. Topologically sort by `depends_on`
+5. Init, run `pre_activate`, activate each plugin
+
+Returns a `DiscoveryResult` with per-plugin state and any errors. Callers that ignored the return value pre-v0.6.0 continue to work.
 
 ```python
-pm = PluginManager("config/app.yaml")
-pm.discover_plugins()
+result = pm.discover_plugins()
+print(f"Activated: {result.activated}")
+print(f"Filtered:  {result.filtered_out()}")  # {name: filter_reason}
 ```
 
-#### `register_plugins(plugin_classes: list[type[BasePlugin]]) -> None`
-Register plugin classes directly without entry point discovery. Useful for testing or programmatic registration. Applies the same filtering, dependency checking, and lifecycle as `discover_plugins()`.
-
-```python
-pm.register_plugins([HelloPlugin, ExportPlugin])
-```
+#### `register_plugins(plugin_classes: list[type[BasePlugin]]) -> DiscoveryResult` *(return type since v0.6.0)*
+Register plugin classes directly without entry-point discovery. Same filtering, dependency check, and lifecycle as `discover_plugins()`.
 
 #### `register_plugin(plugin: BasePlugin, plugin_config: dict | None = None) -> None`
-Register a single pre-instantiated plugin. Useful for tests or dynamically created plugins. If `plugin_config` is not provided, it is loaded from YAML.
+Register a single pre-instantiated plugin. Useful for tests or dynamically created plugins. Applies the same identity / version / pre-activate gates inline.
+
+#### `rediscover() -> DiscoveryDiff` *(v0.6.0)*
+Re-read entry points after invalidating `importlib` and `importlib.metadata` caches, and reconcile against currently active plugins. Activates newly-discovered plugins, deactivates removed ones, leaves unchanged ones untouched. Does NOT reload module code for unchanged plugins; use `reload_plugin(name)` for that.
 
 ```python
-plugin = HelloPlugin()
-pm.register_plugin(plugin)
-
-# Or with explicit config:
-pm.register_plugin(plugin, plugin_config={"greeting": "Hi"})
+diff = pm.rediscover()
+print(f"Added:     {diff.added}")
+print(f"Removed:   {diff.removed}")
+print(f"Unchanged: {diff.unchanged}")
 ```
+
+Canonical use case: a new plugin distribution was installed in another shell (`poetry install`, `pip install`) while the application was running, and the host wants to pick it up without process restart.
+
+#### `get_last_discovery_result() -> DiscoveryResult | None` *(v0.6.0)*
+Return the most recent `DiscoveryResult` produced by `discover_plugins()` or `register_plugins()`, or `None` if neither has been called yet.
 
 ### Lifecycle
 
@@ -88,19 +102,13 @@ pm.register_plugin(plugin, plugin_config={"greeting": "Hi"})
 Activate a specific initialized plugin by name.
 
 #### `deactivate_plugin(name: str) -> None`
-Deactivate a specific active plugin and unregister its hooks from pluggy. After deactivation, the plugin's `@hookimpl` methods are no longer called.
+Deactivate a specific active plugin and unregister its hooks from pluggy.
 
 #### `deactivate_all() -> None`
 Deactivate all active plugins in reverse activation order (LIFO) and unregister hooks.
 
 #### `reload_plugin(name: str) -> bool`
-Hot-reload a plugin: deactivate, re-import module, re-init, activate. Code changes on disk take effect without restarting the application.
-
-```python
-success = pm.reload_plugin("export")
-```
-
-Returns `True` on success, `False` on failure (check `get_load_errors()` for details).
+Hot-reload a single plugin: deactivate, re-import module from disk, re-init, re-activate. Returns `True` on success. Distinct from `rediscover()`, which re-reads entry points but does not reload module code for existing plugins.
 
 #### `get_plugin(name: str) -> BasePlugin | None`
 Get a plugin instance by name. Returns `None` if not found.
@@ -111,142 +119,116 @@ Return all currently active plugins.
 ### Error Reporting
 
 #### `get_load_errors() -> dict[str, str]`
-Return errors from plugin loading/activation. Maps plugin name to error message. Tracks missing dependencies, init failures, activation failures, and pre-activate rejections.
-
-```python
-errors = pm.get_load_errors()
-# {"premium": "Rejected by pre-activate check", "broken": "Failed to initialize"}
-```
+Return errors from plugin loading/activation as a `{name: message}` dict. Since v0.6.0 this is sourced internally from `DiscoveryResult.errors`. **New code should prefer `DiscoveryResult` directly** (returned from `discover_plugins` / `register_plugins`, or queried via `get_last_discovery_result`) for richer per-plugin diagnostics including structured `filter_reason` values, exception causes, and severity.
 
 ### Health Checks
 
 #### `health_check() -> dict[str, dict]`
-Run health checks on all active plugins. Each plugin's `health()` method is called. Exceptions are caught and reported.
-
-```python
-status = pm.health_check()
-# {"export": {"status": "ok"}, "grammar": {"status": "error", "error": "API unreachable"}}
-```
+Run `health()` on all active plugins. Exceptions are caught and reported as `{"status": "error", "error": "..."}`.
 
 ### Hooks
 
 #### `register_hookspecs(spec_module: object) -> None`
 Register hook specifications from a module containing `@hookspec`-decorated functions.
 
-```python
-pm.register_hookspecs(my_hookspecs)
-```
-
 #### `call_hook(hook_name: str, **kwargs) -> list`
-Call a named hook on all registered plugins. Returns a list of results. Logs a warning if the hook is not found. If any implementation throws, returns `[]`.
-
-```python
-results = pm.call_hook("on_document_save", document=doc)
-```
+Call a named hook on all registered plugins. Returns a list of results. If the hook is unknown, logs a warning and returns `[]`. If any implementation raises, returns `[]`.
 
 #### `call_hook_safe(hook_name: str, **kwargs) -> list`
-Call a hook, executing each implementation individually. Failed implementations are logged and skipped, others still execute. Recommended for non-critical hooks where partial results are acceptable.
-
-```python
-results = pm.call_hook_safe("on_document_save", document=doc)
-```
+Call a hook, executing each implementation individually. Failed implementations are logged and skipped. Recommended for non-critical hooks where partial results are acceptable.
 
 ### Introspection
 
 #### `get_plugin_hooks(name: str) -> list[str]`
-Return hook names implemented by a specific plugin. Useful for debugging and settings UIs.
-
-```python
-hooks = pm.get_plugin_hooks("export")
-# ["export_execute", "on_document_save"]
-```
+Hook names implemented by a specific plugin.
 
 #### `get_all_hook_names() -> list[str]`
-Return all registered hook spec names.
-
-```python
-names = pm.get_all_hook_names()
-# ["on_startup", "on_shutdown", "on_document_save"]
-```
+All registered hook spec names.
 
 ### Extensions
 
 #### `get_extensions(extension_point: type) -> list[BasePlugin]`
 Return all active plugins that implement a given extension point (class or ABC). See [Extensions](Extensions) for the full pattern.
 
-```python
-formats = pm.get_extensions(ExportFormat)
-```
-
 ### FastAPI Integration
 
 #### `mount_routes(app: FastAPI, prefix: str = "/api") -> None`
-Mount routes from all active plugins onto a FastAPI application. The `prefix` parameter controls the URL prefix (default: `/api`). Plugins bring their own route prefixes via their routers.
-
-```python
-from fastapi import FastAPI
-
-app = FastAPI()
-pm.mount_routes(app)
-pm.mount_routes(app, prefix="/v2/api")  # custom prefix
-```
+Mount routes from all active plugins onto a FastAPI application.
 
 ### i18n
 
 #### `get_text(key: str, lang: str | None = None) -> str`
 Get an internationalized string by dot-notation key. Falls back to default language if not found.
 
-```python
-pm.get_text("common.save", "de")  # "Speichern"
-```
-
 ### Alembic Integration
 
 #### `collect_migrations() -> dict[str, str]`
-Collect Alembic migration directories from all active plugins. Returns a dict mapping plugin name to directory path.
+Collect Alembic migration directories from all active plugins.
+
+## Related Types
+
+The v0.6.0 lifecycle work introduced structured types that surface in the return values and errors of the methods above:
+
+- `DiscoveryResult` — return of `discover_plugins()` / `register_plugins()`. Fields: `states: dict[str, PluginState]`, `activated: list[str]`, `errors: list[PluginError]`. Helpers: `by_filter_reason(reason)`, `filtered_out()`.
+- `DiscoveryDiff` — return of `rediscover()`. Fields: `added`, `removed`, `unchanged` (all `list[str]`), `states: dict[str, PluginState]`, `errors: list[PluginError]`.
+- `PluginState` — per-plugin discovery state. Fields include `name`, `discovered`, `enabled_in_config`, `disabled_in_config`, `activated`, `filter_reason`, `load_error`.
+- `PluginError` — structured error. Fields: `name`, `phase`, `cause`, `user_facing_message`, `severity`.
+- `FilterReason` — Literal of nine values explaining why a plugin was not activated.
+- `ErrorPhase` — Literal of seven values identifying which lifecycle phase emitted an error.
+
+For the full taxonomy and semantics, see:
+
+- [docs/design/v0.6.0-plugin-lifecycle.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.6.0-plugin-lifecycle.md) — introduction of the primitives, return-type widening, version gating.
+- [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) — `wrong_application` and `identity_check` additions.
 
 ## Complete Usage
 
 ```python
 from pluginforge import PluginManager
 
-# Setup with pre-activate callback (e.g. license check)
-def check_license(plugin, config):
-    if plugin.name in premium_plugins:
-        return validate_license(plugin.name)
-    return True
-
+# Setup with v0.7.0 features
 pm = PluginManager(
-    "config/app.yaml",
-    pre_activate=check_license,
-    api_version="2",
+    config_path="config/app.yaml",
+    api_version="1",
+    app_version="1.5.0",                  # v0.6.0: enables min_app_version gating
+    app_id="my-app",                      # v0.7.0: enables target_application gating
+    api_version_severity="warning",       # v0.6.0: how api_version mismatch is handled
+    app_version_severity="error",         # v0.6.0: how min_app_version mismatch is handled
 )
 pm.register_hookspecs(my_hooks)
-pm.discover_plugins()
 
-# Check for errors
-for name, error in pm.get_load_errors().items():
-    print(f"Plugin '{name}' failed: {error}")
+# Discover and inspect
+result = pm.discover_plugins()
+print(f"Activated: {result.activated}")
+for name, reason in result.filtered_out().items():
+    print(f"  {name}: filtered ({reason})")
+for err in result.errors:
+    print(f"  {err.severity.upper()} {err.name} [{err.phase}]: {err.user_facing_message}")
 
-# Use hooks
+# Pick up plugins installed mid-process (v0.6.0)
+diff = pm.rediscover()
+if diff.added:
+    print(f"Newly activated: {diff.added}")
+
+# Live-reload the app config and notify plugins (v0.6.0)
+refresh_errors = pm.refresh_config()  # reload from disk, fire on_config_changed
+for err in refresh_errors:
+    print(f"  {err.name}.on_config_changed raised: {err.user_facing_message}")
+
+# Hot-reload a single plugin's module (development workflow)
+pm.reload_plugin("export")
+
+# Hooks
 results = pm.call_hook("on_startup")
 
-# Query extension points
+# Extensions
 exporters = pm.get_extensions(ExportFormat)
 
-# Health check
+# Health
 status = pm.health_check()
 
 # i18n
 title = pm.get_text("app.title", "de")
-
-# FastAPI (optional)
-from fastapi import FastAPI
-app = FastAPI()
-pm.mount_routes(app)
-
-# Hot-reload during development
-pm.reload_plugin("export")
 
 # Shutdown
 pm.deactivate_all()
