@@ -9,7 +9,19 @@ class MinimalPlugin(BasePlugin):
     name = "minimal"
 ```
 
-This is a valid plugin. All lifecycle methods have default implementations.
+This is a valid plugin. All lifecycle methods have default implementations. In v0.7.0, plugins without `target_application` produce a deprecation warning; see the next example for the recommended v0.7.0 shape.
+
+## Minimal Plugin (v0.7.0 recommended)
+
+```python
+from pluginforge import BasePlugin
+
+class MinimalPlugin(BasePlugin):
+    name = "minimal"
+    target_application = "myapp"     # v0.7.0: declare which host you target
+```
+
+When the host runs with `PluginManager(app_id="myapp")`, this plugin activates without identity-related warnings. When the host has not adopted `app_id`, the plugin still activates (claim unvalidated).
 
 ## Plugin with Config
 
@@ -94,6 +106,8 @@ Accessible at: `GET /api/plugins/health/status`
 
 ```python
 # app.py
+from contextlib import asynccontextmanager
+
 import pluggy
 from fastapi import FastAPI
 from pluginforge import PluginManager
@@ -108,21 +122,23 @@ class MyHookSpec:
     @hookspec
     def on_shutdown(self) -> None: ...
 
-# Setup
-app = FastAPI()
-pm = PluginManager("config/app.yaml")
+pm = PluginManager(
+    "config/app.yaml",
+    app_version="1.0.0",   # v0.6.0: enables min_app_version gating
+    app_id="myapp",        # v0.7.0: enables target_application gating
+)
 pm.register_hookspecs(MyHookSpec)
-pm.discover_plugins()
-pm.mount_routes(app)
 
-@app.on_event("startup")
-async def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    result = pm.discover_plugins()
+    pm.mount_routes(app)
     pm.call_hook("on_startup")
-
-@app.on_event("shutdown")
-async def shutdown():
+    yield
     pm.call_hook("on_shutdown")
     pm.deactivate_all()
+
+app = FastAPI(lifespan=lifespan)
 ```
 
 ```yaml
