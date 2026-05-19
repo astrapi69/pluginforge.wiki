@@ -9,10 +9,12 @@
 | `name` | `str` | (required) | Unique plugin identifier |
 | `version` | `str` | `"0.1.0"` | Plugin version |
 | `api_version` | `str` | `"1"` | Hook spec compatibility version |
+| `min_app_version` | `str \| None` | `None` | Minimum host application version required (v0.6.0). Enforced only when the host sets `app_version` on the `PluginManager`. |
+| `target_application` | `str \| None` | `None` | Identifier of the host application this plugin targets (v0.7.0). Validated against the host's `app_id` when both are set. See "Application identity" below. |
 | `description` | `str` | `""` | Human-readable description |
 | `author` | `str` | `""` | Plugin author |
 | `depends_on` | `list[str]` | `[]` | Plugin names this plugin depends on |
-| `app_config` | `dict` | `{}` | Global app config (populated by `init()`) |
+| `app_config` | `dict` | `{}` | Global app config (populated by `init()`, refreshed by `refresh_config()` since v0.6.0) |
 | `config` | `dict` | `{}` | Plugin-specific config (populated by `init()`) |
 | `config_schema` | `dict[str, type] \| None` | `None` | Optional config type validation schema |
 
@@ -55,6 +57,19 @@ def deactivate(self) -> None:
     if self.connection:
         self.connection.close()
 ```
+
+### `on_config_changed(old, new)` *(v0.6.0)*
+
+Called by `PluginManager.refresh_config()` when the app-config snapshot changes. Default implementation is a no-op. Override only if the plugin needs to react to config changes (cache invalidation, reconnecting external services, etc.).
+
+```python
+def on_config_changed(self, old: dict, new: dict) -> None:
+    new_log_level = new.get("logging", {}).get("level")
+    if new_log_level != old.get("logging", {}).get("level"):
+        self.logger.setLevel(new_log_level)
+```
+
+The new `app_config` is already assigned to `self.app_config` before this hook fires. Stateful plugins holding in-flight work should be careful: the new config applies to future operations, not in-flight ones. See [Lifecycle](Lifecycle) for the full `refresh_config()` flow.
 
 ## Optional Extension Methods
 
@@ -127,9 +142,33 @@ class ExportPlugin(BasePlugin):
     }
 ```
 
-If a config value has the wrong type, the plugin is skipped and the error is reported in `pm.get_load_errors()`. Missing keys are not an error - only present keys with wrong types are rejected.
+If a config value has the wrong type, the plugin is filtered with `filter_reason="load_failed"` and the error is surfaced in `DiscoveryResult.errors` (and the back-compat `pm.get_load_errors()`). Missing keys are not an error - only present keys with wrong types are rejected.
 
-## Complete Example
+## Application Identity *(v0.7.0)*
+
+When the host declares `app_id` on its `PluginManager`, plugins are validated by their `target_application`:
+
+```python
+class BibliogonPlugin(BasePlugin):
+    name = "comics"
+    target_application = "bibliogon"   # v0.7.0
+```
+
+| Plugin `target_application` | Host `app_id` | Outcome |
+|---|---|---|
+| `"bibliogon"` | `"bibliogon"` | Activate |
+| `"bibliogon"` | `"adaptivlearner"` | **Filter** with `wrong_application` |
+| `"bibliogon"` | not declared | Activate (claim unvalidated, plugins remain loaded) |
+| not declared | `"bibliogon"` | Activate + v0.7.0 deprecation warning |
+| not declared | not declared | Activate + v0.7.0 deprecation warning |
+
+**v0.7.0 deprecation warning.** Plugins without `target_application` emit a `PluginError(phase="identity_check", severity="warning")` recorded in `DiscoveryResult.errors` and logged via `logger.warning`:
+
+> Plugin 'X' does not declare target_application. Hosts adopting app_id in v0.8.0 or later will filter this plugin. Authors should add target_application to remain compatible with identity-aware hosts.
+
+**v0.8.0 transition.** When v0.8.0 ships, the deprecation warning becomes a hard filter (`missing_target_application`) for any host that has adopted `app_id`. Hosts that have not adopted `app_id` remain permissive: their plugins continue to load without identity validation. This mirrors the v0.6.0 `min_app_version` / `app_version` pattern: identity protection is opt-in for the host. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for full design rationale.
+
+## Complete Example (v0.7.0 best practice)
 
 ```python
 import pluggy
@@ -140,6 +179,8 @@ hookimpl = pluggy.HookimplMarker("myapp")
 class ExportPlugin(BasePlugin):
     name = "export"
     version = "1.0.0"
+    target_application = "myapp"          # v0.7.0: declare which host this targets
+    min_app_version = "1.2.0"             # v0.6.0: minimum host version
     description = "Export documents to various formats"
     author = "Asterios Raptis"
     depends_on = ["storage"]
@@ -155,6 +196,12 @@ class ExportPlugin(BasePlugin):
     def deactivate(self) -> None:
         self.engine = None
 
+    def on_config_changed(self, old: dict, new: dict) -> None:
+        # v0.6.0: react to live config changes
+        new_formats = new.get("export", {}).get("formats")
+        if new_formats and new_formats != old.get("export", {}).get("formats"):
+            self.formats = new_formats
+
     def health(self) -> dict:
         return {"status": "ok", "formats": self.formats}
 
@@ -167,7 +214,7 @@ class ExportPlugin(BasePlugin):
 ## Design Note: BasePlugin + pluggy
 
 A plugin is both:
-- A class inheriting `BasePlugin` (lifecycle: init, activate, deactivate)
+- A class inheriting `BasePlugin` (lifecycle: `init`, `activate`, `deactivate`, `on_config_changed`)
 - An object with `@hookimpl`-decorated methods (pluggy hook system)
 
 PluginForge manages the lifecycle around the plugin. pluggy manages the hooks. These are complementary, not competing.
