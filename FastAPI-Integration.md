@@ -1,10 +1,12 @@
 # FastAPI Integration
 
-PluginForge can mount plugin routes onto a FastAPI application. This is an optional feature - install with:
+PluginForge can mount plugin routes onto a FastAPI application. FastAPI is an optional dependency: install it separately when you need this integration.
 
 ```bash
-pip install pluginforge[fastapi]
+pip install pluginforge fastapi
 ```
+
+Note: the `pluginforge[fastapi]` extra existed pre-v0.6.0 but was non-functional (it referenced a dependency that was never declared as optional). It was removed in v0.6.0.
 
 ## Mounting Routes
 

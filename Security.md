@@ -19,7 +19,7 @@ Plugin names are validated automatically in:
 - `load_plugin_config()` - before loading plugin YAML
 - `load_i18n()` - before loading language YAML
 - `register_plugin()` - before registering a plugin instance
-- `_activate_ordered()` - during discovery/registration pipelines
+- `_activate_with_states()` - during discovery/registration pipelines (renamed from `_activate_ordered` in v0.6.0)
 
 ### InvalidPluginNameError
 

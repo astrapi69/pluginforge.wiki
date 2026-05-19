@@ -1,10 +1,12 @@
 # Alembic Integration
 
-Plugins can bring their own database tables with Alembic migration scripts. This is an optional feature - install with:
+Plugins can bring their own database tables with Alembic migration scripts. Alembic is an optional dependency: install it (with SQLAlchemy) separately when you need this integration.
 
 ```bash
-pip install pluginforge[alembic]
+pip install pluginforge alembic sqlalchemy
 ```
+
+Note: the `pluginforge[alembic]` extra existed pre-v0.6.0 but was non-functional (it referenced dependencies that were never declared as optional). It was removed in v0.6.0.
 
 ## Plugin Migrations
 
