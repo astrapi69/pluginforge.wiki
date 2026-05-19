@@ -26,16 +26,21 @@ PluginForge wraps [pluggy](https://pluggy.readthedocs.io/) and adds the layers t
 
 ```
 PluginManager
-├── Config (YAML)        - app.yaml, plugins/*.yaml, i18n/*.yaml
-├── Discovery            - Entry points + dependency resolution
-├── Lifecycle            - init -> activate -> deactivate (+ hot-reload)
-├── Hooks (pluggy)       - @hookspec / @hookimpl
-├── Extensions           - get_extensions(type) for interface-based queries
-├── Health Checks        - Plugin health monitoring
-├── Security             - Plugin name validation, path traversal prevention
-├── FastAPI (optional)   - Route mounting with configurable prefix
-├── Alembic (optional)   - Migration directory collection
-└── i18n (optional)      - Multilingual strings from YAML
+├── Config (YAML)             - app.yaml, plugins/*.yaml, i18n/*.yaml
+├── Discovery                 - Entry points + dependency resolution
+├── Diagnostics (v0.6.0)      - DiscoveryResult / PluginState / PluginError
+├── Lifecycle                 - init -> activate -> deactivate (+ hot-reload)
+├── Live Config Refresh (v0.6.0) - refresh_config() + on_config_changed hook
+├── Entry Point Rediscovery (v0.6.0) - rediscover() picks up newly-installed plugins
+├── Version Gating (v0.6.0)   - api_version / min_app_version with configurable severity
+├── Application Identity (v0.7.0) - target_application / app_id, hard mismatch filter
+├── Hooks (pluggy)            - @hookspec / @hookimpl
+├── Extensions                - get_extensions(type) for interface-based queries
+├── Health Checks             - Plugin health monitoring
+├── Security                  - Plugin name validation, path traversal prevention
+├── FastAPI (optional)        - Route mounting with configurable prefix
+├── Alembic (optional)        - Migration directory collection
+└── i18n (optional)           - Multilingual strings from YAML
 ```
 
 ## Requirements
@@ -43,3 +48,4 @@ PluginManager
 - Python 3.11+
 - pluggy >= 1.5.0
 - PyYAML >= 6.0
+- packaging >= 21.0 (added as a direct dependency in v0.6.0 for Version comparison)
