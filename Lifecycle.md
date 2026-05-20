@@ -48,7 +48,7 @@ When the host has declared `app_id` and the plugin has declared `target_applicat
 
 When the plugin has not declared `target_application`:
 - v0.7.0 emits a deprecation warning regardless of host adoption (`PluginError(severity="warning")`, plugin still activates).
-- v0.8.0 will convert this to a hard filter (`missing_target_application`) for hosts that have adopted `app_id`. Hosts that have not adopted `app_id` remain permissive.
+- **Deferred from v0.8.0 to v0.9.0.** The v0.7.0 warning behavior is preserved in v0.8.0. v0.9.0 is now the target for converting this into a hard filter (`missing_target_application`) for hosts that have adopted `app_id`. Hosts that have not adopted `app_id` remain permissive.
 
 See [BasePlugin](BasePlugin#application-identity-v070) for the full behavior matrix.
 

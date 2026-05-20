@@ -166,7 +166,7 @@ class BibliogonPlugin(BasePlugin):
 
 > Plugin 'X' does not declare target_application. Hosts adopting app_id in v0.8.0 or later will filter this plugin. Authors should add target_application to remain compatible with identity-aware hosts.
 
-**v0.8.0 transition.** When v0.8.0 ships, the deprecation warning becomes a hard filter (`missing_target_application`) for any host that has adopted `app_id`. Hosts that have not adopted `app_id` remain permissive: their plugins continue to load without identity validation. This mirrors the v0.6.0 `min_app_version` / `app_version` pattern: identity protection is opt-in for the host. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for full design rationale.
+**Hard-filter transition (deferred from v0.8.0 to v0.9.0).** v0.8.0 preserved the v0.7.0 warning behavior intact; v0.9.0 is now the target for converting the warning into a hard filter (`missing_target_application`) for any host that has adopted `app_id`. Hosts that have not adopted `app_id` remain permissive: their plugins continue to load without identity validation. This mirrors the v0.6.0 `min_app_version` / `app_version` pattern: identity protection is opt-in for the host. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for full design rationale.
 
 ## Complete Example (v0.7.0 best practice)
 
