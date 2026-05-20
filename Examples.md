@@ -100,7 +100,7 @@ class HealthPlugin(BasePlugin):
         return [router]
 ```
 
-Accessible at: `GET /api/plugins/health/status`
+Accessible at: `GET /api/status` (`mount_routes` prepends `/api`; the router has no internal prefix, so the route lands at `/api/status` rather than under a per-plugin namespace. To namespace by plugin, give the router an explicit `prefix="/health"` — that yields `/api/health/status`.)
 
 ## Full Application
 

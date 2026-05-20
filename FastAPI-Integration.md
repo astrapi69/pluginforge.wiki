@@ -28,6 +28,12 @@ The default prefix is `/api`. You can change it:
 pm.mount_routes(app, prefix="/v2/api")
 ```
 
+### Idempotent since v0.8.0
+
+`mount_routes` is idempotent: calling it twice with the same plugin set on the same FastAPI app is a no-op. Long pytest sweeps that re-enter FastAPI lifespans on a shared app no longer accumulate route registrations. Tracking state lives in a module-level `WeakKeyDictionary[FastAPI, set[str]]` inside `pluginforge.fastapi_ext` (per-app, weakref-keyed so the entry is released when the app is garbage-collected).
+
+This fix closes a recursion-cascade Bibliogon reported (RecursionError in `starlette.testclient.TestClient.wait_startup` after long sweeps). `pluginforge.testing.IsolatedPluginManager` clears the tracking on context entry and exit; use it as the canonical test fixture for consumer-app suites that mount routes across many `TestClient` lifespans.
+
 ## Plugin Routes
 
 Plugins provide routes by overriding `get_routes()`. Plugins bring their own route structure via their routers:
@@ -66,6 +72,30 @@ Plugins control their own URL structure. An export plugin can define routes like
 ```
 GET /api/books/{book_id}/export/pdf
 ```
+
+## Single-Router Convention (v0.8.0)
+
+`get_routes()` should return exactly one `APIRouter`. Nest namespace-separated sub-routers via `router.include_router(sub_router)`.
+
+```python
+# Recommended: one parent router with nested sub-routers.
+panels_router = APIRouter(prefix="/panels")
+panels_router.add_api_route("/", list_panels, methods=["GET"])
+
+bubbles_router = APIRouter(prefix="/bubbles")
+bubbles_router.add_api_route("/", list_bubbles, methods=["GET"])
+
+class ComicsPlugin(BasePlugin):
+    name = "comics"
+
+    def get_routes(self) -> list:
+        parent = APIRouter(prefix="/comics")
+        parent.include_router(panels_router)
+        parent.include_router(bubbles_router)
+        return [parent]
+```
+
+Plugins returning more than one top-level router from `get_routes()` emit a `DeprecationWarning` since v0.8.0. The warning continues in v0.9.0; v0.10.0 may make it an error. See [docs/guides/plugin-author.md](https://github.com/astrapi69/pluginforge/blob/main/docs/guides/plugin-author.md#single-router-convention) for the full rationale and migration recipe.
 
 ## Health Endpoint
 
