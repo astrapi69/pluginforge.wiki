@@ -4,6 +4,45 @@ Mirror of the repo [CHANGELOG.md](https://github.com/astrapi69/pluginforge/blob/
 
 The repo CHANGELOG started at v0.6.0. v0.5.0 and earlier entries are reconstructed below from git history and the previous wiki state; for detailed v0.5.0-era content see `git log v0.5.0` in the repo and the [v0.5.0 release page](https://github.com/astrapi69/pluginforge/releases/tag/v0.5.0).
 
+## [0.8.0] - 2026-05-20
+
+Recursion-cascade fix release, plus the first installment of the `pluginforge.testing` namespace and consumer-facing documentation. Driven by real-world feedback from Bibliogon's adoption of v0.7.0 across 12 plugins and ~80 backend endpoints. See [docs/design/v0.8.0-improvements-triage-2026-05-20.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.8.0-improvements-triage-2026-05-20.md) for the locked architecture decisions and the wider triage of brief items deferred to v0.9.0+.
+
+### Fixed
+
+- `mount_plugin_routes` is now idempotent. Long pytest sweeps that re-mount the same plugin set across many `TestClient` lifespans on a shared FastAPI app no longer accumulate route registrations. The accumulation in v0.7.0 caused `RecursionError: maximum recursion depth exceeded` in `starlette.testclient.TestClient.wait_startup` once includes exceeded Python's default recursion limit. Tracking state lives in a module-level `WeakKeyDictionary[FastAPI, set[str]]` inside `pluginforge.fastapi_ext`; `PluginManager` is unchanged and stays framework-agnostic.
+- Permanent regression test `tests/test_fastapi_ext_cascade.py::TestRecursionCascadeCanary` reproduces the cascade against unfixed code (default 20 plugins x 10 routes x 50 lifespans) and asserts no `RecursionError` against fixed code. A `@pytest.mark.slow` full-scale variant (50 x 20 x 100) runs when `PLUGINFORGE_CANARY_FULL=1`.
+
+### Added
+
+- **`pluginforge.testing` public namespace** for consumer-app test wiring:
+  - `IsolatedPluginManager`: context manager that yields a fresh `PluginManager` backed by a temp config directory and clears the module-level FastAPI mount-tracking on entry and exit. Replaces ad-hoc consumer-side isolation helpers.
+  - `MockPlugin`: fluent builder for synthetic plugin instances (`MockPlugin.builder().name(...).target_application(...).routes([...]).build()`). Routes synthesize a real FastAPI `APIRouter` when FastAPI is installed; otherwise `get_routes()` returns `[]` silently.
+- **`py.typed` marker** (PEP 561). Downstream `mypy`/`pyright` users get full type information from PluginForge's annotations. The package has always shipped types; the marker was overdue.
+- **Consumer-app integration guide** at [docs/guides/consumer-integration.md](https://github.com/astrapi69/pluginforge/blob/main/docs/guides/consumer-integration.md). Covers `PluginManager` construction, FastAPI lifespan integration, idempotent route mounting, `DiscoveryResult` in a settings UI, hot reload, health aggregation, and testing with `pluginforge.testing`. Includes a v0.7.0 -> v0.8.0 migration section.
+- **Plugin-author guide** at [docs/guides/plugin-author.md](https://github.com/astrapi69/pluginforge/blob/main/docs/guides/plugin-author.md). Skeleton release: the Single-Router Convention is fully documented (it ties to the new deprecation warning below); other sections carry one-paragraph summaries plus `TODO: expand in v0.9.0` markers.
+
+### Deprecated
+
+- Plugins returning multiple routers from `get_routes()` now emit a `DeprecationWarning` recommending the Single-Router Convention (one parent router that uses `router.include_router(sub)` to nest namespace-separated sub-routers). The warning continues in v0.9.0; v0.10.0 may make it an error. One full minor between warn and error minimum.
+
+### Internal
+
+- `fastapi` and `httpx` added to dev dependencies so the recursion canary and FastAPI-integration tests run in CI (previously they were skipped when FastAPI was not installed).
+- Pre-existing `test_mount_routes` URL expectation corrected from `/api/plugins/routed/hello` (which `mount_plugin_routes` has never served) to `/api/hello` (the actual v0.7.0 mount semantics). The test had been silently skipping in v0.7.0 because FastAPI was not a dev dependency.
+- `slow` pytest marker registered in `pyproject.toml` for the full-scale canary variant.
+
+### Test counts (verified at release)
+
+- Before this release: 257 passed, 3 skipped, 96% coverage on `pluginforge/`.
+- After this release: 283 passed, 1 skipped, 97% coverage. `pluginforge/fastapi_ext.py` at 100% line coverage. Per `.claude/rules/ai-workflow.md` "Numeric claims verification", future numbers must be re-verified at the release commit and not carried forward from this changelog entry.
+
+### Brief items NOT shipped in this release (deferred per the triage doc)
+
+- P1.1 lifecycle visibility (event hooks + richer `PluginState`), P1.2 cross-plugin Service-Registry, P2.1 config schema validation, P3.1 unified hot-reload + ZIP path, P3.2 plugin metrics, P3.3 bidirectional version compatibility matrix, P3.4 Health-Check URL surface, P3.6 FilterReason i18n hook. See the triage doc for the rationale per item.
+- P3.5 (error-recovery during `activate()`) is closed without code change: the behavior has been in place since v0.6.0 via `pluginforge/lifecycle.py:99-108`. A broken plugin does NOT bring down sibling plugins; the failure surfaces in `DiscoveryResult.errors`.
+- Conversion of the v0.7.0 `target_application` deprecation warning into a hard filter (`FilterReason.missing_target_application`) when the host has adopted `app_id`. **Deferred from v0.8.0 to v0.9.0.** v0.8.0 preserves the v0.7.0 warning behavior intact.
+
 ## [0.7.0] - 2026-05-19
 
 Application identity release. Plugins can declare which host application they target; hosts can declare their own identity to validate plugin claims. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for the full design rationale and open questions.
@@ -14,7 +53,7 @@ Application identity release. Plugins can declare which host application they ta
 - `PluginManager(app_id: str | None = None)` constructor parameter. Hosts declare their application identifier. When set, plugin `target_application` declarations are validated against this value.
 - `FilterReason` extended with `"wrong_application"`. Plugins whose `target_application` mismatches the host's `app_id` are filtered with this reason at activation.
 - `ErrorPhase` extended with `"identity_check"`. New phase for identity-related diagnostics, sibling to `version_check`.
-- v0.7.0 deprecation warning path: plugins that have not declared `target_application` produce a `PluginError(phase="identity_check", severity="warning")` recorded in `DiscoveryResult.errors` and logged via `logger.warning`. Plugin still activates. The warning fires regardless of whether the host has adopted `app_id`, to nudge plugin authors during the deprecation cycle. Warning stops in v0.8.0 steady state.
+- v0.7.0 deprecation warning path: plugins that have not declared `target_application` produce a `PluginError(phase="identity_check", severity="warning")` recorded in `DiscoveryResult.errors` and logged via `logger.warning`. Plugin still activates. The warning fires regardless of whether the host has adopted `app_id`, to nudge plugin authors during the deprecation cycle. Hard-filter transition deferred from v0.8.0 to v0.9.0; v0.7.0 warning behavior preserved in v0.8.0.
 
 ### Changed
 
