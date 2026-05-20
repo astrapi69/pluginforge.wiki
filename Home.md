@@ -38,7 +38,8 @@ PluginManager
 ├── Extensions                - get_extensions(type) for interface-based queries
 ├── Health Checks             - Plugin health monitoring
 ├── Security                  - Plugin name validation, path traversal prevention
-├── FastAPI (optional)        - Route mounting with configurable prefix
+├── FastAPI (optional)        - Route mounting with configurable prefix (idempotent since v0.8.0)
+├── Test Helpers (v0.8.0)     - pluginforge.testing.IsolatedPluginManager + MockPlugin
 ├── Alembic (optional)        - Migration directory collection
 └── i18n (optional)           - Multilingual strings from YAML
 ```

@@ -153,7 +153,7 @@ Return all active plugins that implement a given extension point (class or ABC).
 ### FastAPI Integration
 
 #### `mount_routes(app: FastAPI, prefix: str = "/api") -> None`
-Mount routes from all active plugins onto a FastAPI application.
+Mount routes from all active plugins onto a FastAPI application. **Idempotent since v0.8.0:** calling with the same plugin set on the same app is a no-op. Per-app tracking lives in `pluginforge.fastapi_ext._mounted_plugins` (`WeakKeyDictionary[FastAPI, set[str]]`); use `pluginforge.testing.IsolatedPluginManager` in tests to clear the tracking between sweeps. See [FastAPI Integration](FastAPI-Integration#idempotent-since-v080).
 
 ### i18n
 
