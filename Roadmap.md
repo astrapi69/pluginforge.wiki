@@ -4,11 +4,11 @@ This page tracks committed directions, future themes, and completed work. It is 
 
 ## Committed direction
 
-### v0.8.0 - Hard application-identity enforcement
+### v0.9.0 - Hard application-identity enforcement
 
 Convert the v0.7.0 `target_application` deprecation warning into a hard filter (`FilterReason.missing_target_application`) when the host has adopted `app_id`. Permissive semantics for hosts that have not adopted `app_id` are preserved: those hosts continue to load all plugins without identity validation, mirroring v0.6.0's `min_app_version` / `app_version` pattern.
 
-**Timeline:** no committed date. Gated on ecosystem adoption signal from consumers like Bibliogon and AdaptivLearner; v0.8.0 ships once enough plugins in the wild declare `target_application` that the hard-filter transition is not disruptive.
+**Timeline:** **Deferred from v0.8.0 to v0.9.0.** v0.8.0 became a stability release (recursion-cascade fix, `pluginforge.testing` namespace, single-router DeprecationWarning, `py.typed`) instead of the identity-enforcement release. The adoption signal from Bibliogon (12 plugins declaring `target_application`) confirms the ecosystem is ready; v0.9.0 is the right vehicle.
 
 **Reference:** [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md), Decision 4 (Migration).
 
@@ -46,6 +46,7 @@ The v0.6.0 milestone in the wiki Roadmap originally tracked semver-with-labels d
 
 | Version | Feature |
 |---------|---------|
+| v0.8.0 | Stability and tooling: idempotent `mount_plugin_routes` (closes the v0.7.0 recursion cascade on long pytest sweeps), `pluginforge.testing` namespace (`IsolatedPluginManager`, `MockPlugin`), single-router `DeprecationWarning` on multi-router plugins, PEP 561 `py.typed` marker, consumer-integration guide, plugin-author guide (skeleton). See [docs/design/v0.8.0-improvements-triage-2026-05-20.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.8.0-improvements-triage-2026-05-20.md). |
 | v0.7.0 | Application identity gating: `target_application` on `BasePlugin`, `app_id` on `PluginManager`, `FilterReason.wrong_application`, `ErrorPhase.identity_check`, v0.7.0 deprecation warning path |
 | v0.6.1 | Packaging hygiene: PEP 621 `[project]` table migration, removed broken `[fastapi]` / `[alembic]` extras, Development Status bumped to Beta |
 | v0.6.0 | Plugin lifecycle: `PluginError` / `PluginState` / `DiscoveryResult` / `DiscoveryDiff` primitives, `rediscover()`, `refresh_config()` + `on_config_changed`, `api_version` + `min_app_version` version gating with severity, `pluginforge.utils.config_diff` |
