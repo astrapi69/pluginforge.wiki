@@ -31,6 +31,7 @@ PluginManager
 ├── Diagnostics (v0.6.0)      - DiscoveryResult / PluginState / PluginError
 ├── Lifecycle                 - init -> activate -> deactivate (+ hot-reload)
 ├── Live Config Refresh (v0.6.0) - refresh_config() + on_config_changed hook
+├── Config Overlay (v0.10.0)    - merge_app_config(overlay) recursive-merge entry point
 ├── Entry Point Rediscovery (v0.6.0) - rediscover() picks up newly-installed plugins
 ├── Version Gating (v0.6.0)   - api_version / min_app_version with configurable severity
 ├── Application Identity (v0.7.0/v0.9.0) - target_application / app_id; mismatch and missing-target both hard-filter
