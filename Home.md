@@ -33,7 +33,8 @@ PluginManager
 ├── Live Config Refresh (v0.6.0) - refresh_config() + on_config_changed hook
 ├── Entry Point Rediscovery (v0.6.0) - rediscover() picks up newly-installed plugins
 ├── Version Gating (v0.6.0)   - api_version / min_app_version with configurable severity
-├── Application Identity (v0.7.0) - target_application / app_id, hard mismatch filter
+├── Application Identity (v0.7.0/v0.9.0) - target_application / app_id; mismatch and missing-target both hard-filter
+├── Lifecycle Visibility (v0.9.0) - PluginState timestamps + source, inspect_plugin aggregator, event hooks
 ├── Hooks (pluggy)            - @hookspec / @hookimpl
 ├── Extensions                - get_extensions(type) for interface-based queries
 ├── Health Checks             - Plugin health monitoring
