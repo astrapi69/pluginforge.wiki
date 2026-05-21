@@ -148,9 +148,14 @@ diff.removed     # were active, no longer discoverable (deactivated by rediscove
 diff.unchanged   # active before, still discoverable, untouched
 diff.states      # PluginState for each newly-discovered name (incl. filtered)
 diff.errors      # PluginErrors from this rediscover pass
+
+# v0.10.0: parity helper with DiscoveryResult.by_filter_reason
+diff.by_filter_reason("not_enabled")  # list[str] of newly-discovered plugins filtered for this reason
 ```
 
 `rediscover()` does **not** reload module code for unchanged plugins; use `reload_plugin(name)` for that. See [Lifecycle#entry-point-rediscovery-v060](Lifecycle#entry-point-rediscovery-v060) for the full flow.
+
+The `by_filter_reason` helper *(v0.10.0)* mirrors the one on `DiscoveryResult` (see above). Useful for surfaces that periodically call `rediscover()` and want to surface newly-filtered plugins by reason without iterating `diff.states.items()` by hand.
 
 Canonical use case: a new plugin distribution is installed (`poetry install` in another shell) while the host application is running, and the host wants to pick it up without a process restart.
 
