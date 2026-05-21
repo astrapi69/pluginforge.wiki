@@ -4,6 +4,48 @@ Mirror of the repo [CHANGELOG.md](https://github.com/astrapi69/pluginforge/blob/
 
 The repo CHANGELOG started at v0.6.0. v0.5.0 and earlier entries are reconstructed below from git history and the previous wiki state; for detailed v0.5.0-era content see `git log v0.5.0` in the repo and the [v0.5.0 release page](https://github.com/astrapi69/pluginforge/releases/tag/v0.5.0).
 
+## [0.9.0] - 2026-05-19
+
+Lifecycle visibility release. Two clean legs: richer per-plugin state with an aggregator and event hooks (P1.1), plus the long-deferred hard-filter transition for the v0.7.0 application-identity work originally planned for v0.8.0. See [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) for full design rationale and the resolved open questions.
+
+### Added
+
+Lifecycle visibility (P1.1):
+
+- `PluginState.activated_at: datetime | None`. UTC timestamp set by the manager when a plugin successfully activates. Retained on subsequent `deactivate_plugin` / `deactivate_all`. Cleared (along with the rest of the state entry) only by `rediscover` removal.
+- `PluginState.last_config_change: datetime | None`. UTC timestamp updated when `refresh_config` notifies this plugin via `on_config_changed` and the hook completes without raising. Not updated for plugins whose hook raised, and not updated for inactive plugins (which are not notified).
+- `PluginState.source: Literal["entry_point", "direct_register"] | None`. Discovery route: `"entry_point"` for `discover_plugins` and `rediscover`, `"direct_register"` for `register_plugins` and `register_plugin`. `None` for plugins named in `enabled` config but never found via entry points (`filter_reason="not_discovered"`).
+- `PluginInspection` frozen dataclass aggregating `name`, `version`, `target_application`, `min_app_version`, `state` (full `PluginState`), `config`, `health`, `hooks`, `routes`, `dependencies`. Exported from `pluginforge` package.
+- `PluginManager.inspect_plugin(name) -> PluginInspection | None`. Single-call replacement for the union of `get_plugin` / `get_last_discovery_result` / `get_plugin_hooks` / `plugin.health()` / `plugin.config` accessors. Returns `None` for unknown names; returns a snapshot with safe defaults for plugins filtered before initialization. `plugin.health()` exceptions are caught and reported as `{"status": "error", "error": str(exc)}` per the existing `health_check` convention.
+- `PluginManager.on_plugin_activated(callback) -> deregistration closure`. Synchronous callback fired after each successful activation. `callback(plugin_name)`.
+- `PluginManager.on_plugin_deactivated(callback) -> deregistration closure`. Fired after each successful deactivation (including LIFO traversal during `deactivate_all`). `callback(plugin_name)`.
+- `PluginManager.on_config_refreshed(callback) -> deregistration closure`. Fired per plugin whose `on_config_changed` completed without raising during `refresh_config`. `callback(plugin_name, old_app_config, new_app_config)`.
+
+### Changed
+
+Hard-filter transition (deferred from v0.8.0):
+
+- `FilterReason` gains `"missing_target_application"`. Plugins that have not declared `target_application` are now filtered with this reason at activation when the host has declared `app_id`. The v0.7.0 deprecation cycle has ended.
+- `PluginManager._check_identity` returns `severity="error"` instead of `severity="warning"` for the host-has-`app_id` + plugin-missing-`target_application` row (matrix row 3 of the v0.7.0 design doc). Plugin does not activate. Filter reason: `"missing_target_application"`.
+- `PluginManager._check_identity` no longer emits a deprecation warning for the both-undeclared row (matrix row 5 of the v0.7.0 design doc). Silent activate. The v0.7.0 deprecation warning has been retired now that the transition has shipped.
+- Permissive semantics preserved: hosts that have not declared `app_id` see no behavior change. Their plugins continue to activate without identity validation, mirroring the v0.6.0 `min_app_version` / `app_version` pattern.
+
+Event-callback contract additions in `refresh_config`:
+
+- `refresh_config` now updates `PluginState.last_config_change` on the unified state tracker for each plugin whose `on_config_changed` completed without raising. Plugins whose hook raised are skipped for both the timestamp update and the new `on_config_refreshed` event firing.
+
+### Migration notes
+
+- **Lifecycle-visibility fields are additive; no migration required.** Existing consumers reading `PluginState` see the new fields with default `None` values. Existing code that ignores them continues to work unchanged.
+
+- **Event-hook adoption is opt-in.** A manager with no registered callbacks has zero overhead. Consumers wanting activation / deactivation / config-refresh notifications register callbacks via `pm.on_plugin_activated(...)`, etc., and hold onto the returned deregistration closure for cleanup.
+
+- **Hard-filter transition (plugin authors):** if your plugin does not declare `target_application` on its `BasePlugin` subclass, it will now be filtered when loaded into a host that has adopted `app_id`. Declare `target_application = "your-host-app-id"` on the class. This is the long-promised v0.7.0 contract: see [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md), Decision 4 for the original deprecation-cycle rationale.
+
+- **Hard-filter transition (host application owners):** if your host has not declared `app_id` on `PluginManager`, you see no behavior change in v0.9.0. Identity validation is opt-in per the v0.7.0 permissive-semantics design; the v0.6.0 `min_app_version` / `app_version` pattern parallel still holds. A host can run v0.6.x through v0.9.0 without ever adopting `app_id` and continue to load plugins as it always has.
+
+- **v0.7.0 deprecation warning is gone.** Code that was filtering `result.errors` by `severity == "warning"` and `phase == "identity_check"` will see no such entries in v0.9.0; either the transition shipped (now an error) or both sides have not declared and the plugin activates silently.
+
 ## [0.8.0] - 2026-05-20
 
 Recursion-cascade fix release, plus the first installment of the `pluginforge.testing` namespace and consumer-facing documentation. Driven by real-world feedback from Bibliogon's adoption of v0.7.0 across 12 plugins and ~80 backend endpoints. See [docs/design/v0.8.0-improvements-triage-2026-05-20.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.8.0-improvements-triage-2026-05-20.md) for the locked architecture decisions and the wider triage of brief items deferred to v0.9.0+.
