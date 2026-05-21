@@ -4,6 +4,53 @@ Mirror of the repo [CHANGELOG.md](https://github.com/astrapi69/pluginforge/blob/
 
 The repo CHANGELOG started at v0.6.0. v0.5.0 and earlier entries are reconstructed below from git history and the previous wiki state; for detailed v0.5.0-era content see `git log v0.5.0` in the repo and the [v0.5.0 release page](https://github.com/astrapi69/pluginforge/releases/tag/v0.5.0).
 
+## [0.10.0] - 2026-05-21
+
+Consolidation release. Four consecutive feature releases (v0.6.0 lifecycle, v0.7.0 identity, v0.8.0 testing helpers, v0.9.0 lifecycle visibility) grew the public surface; v0.10.0 is the first deliberate pause. Theme: API quality over API surface. Every change has a concrete consumer report behind it. See [docs/design/v0.10.0-consolidation.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.10.0-consolidation.md) for the locked design decisions and resolved open questions (Q1-Q4).
+
+### Added
+
+- `PluginManager.merge_app_config(overlay, *, notify=True)`. Recursive dict-merge of an overlay onto the current app-config snapshot (dicts merge; lists, scalars, and `None` replace). When `notify=True` (default), fires `on_config_changed` on active plugins via the same codepath as `refresh_config`. When `notify=False`, replaces the snapshot silently - appropriate at startup before `discover_plugins()` when no plugins are active to notify. Pre-existing keys not mentioned in the overlay are preserved (the semantic distinction from `refresh_config`, which replaces the entire snapshot). The internal `_deep_merge` helper is module-private and NOT exposed as a public utility; consumers needing custom merge semantics pre-compute their merged dict and use `refresh_config(merged_dict, notify=...)`.
+- `PluginManager.refresh_config` gains a `notify: bool = True` keyword argument. Setting `notify=False` replaces the snapshot without firing `on_config_changed`; the return value is always `[]`. Covers consumers (AdaptivLearner) that push a pre-computed full snapshot at startup and do not want to trigger hooks.
+- `DiscoveryDiff.by_filter_reason(reason) -> list[str]`. Parity helper mirroring `DiscoveryResult.by_filter_reason`. Bibliogon consumers who iterated `diff.states.items()` after every `rediscover()` to group by filter reason can now use the one-line accessor.
+- `FilterReason`, `ErrorPhase`, and `config_diff` are re-exported at the package root via `pluginforge.__all__`. The v0.6.0 CHANGELOG documented them as public API but `pluginforge/__init__.py` only exposed them via deep imports from `pluginforge.state` and `pluginforge.utils`. Both forms keep working alongside the canonical top-level import: `from pluginforge import FilterReason, ErrorPhase, config_diff`.
+- `tests/test_public_api.py` regression-pins `__all__` against the documented public surface. Future drift surfaces in CI.
+
+### Changed
+
+- Single-router deprecation timeline. The v0.8.0 announcement said the multi-router warning "may become an error in v0.10.0"; the wording committed nothing, and at least one downstream consumer (Bibliogon's export plugin, three routers) has the refactor backlogged. Updated wording across `pluginforge/fastapi_ext.py` (the `_MULTI_ROUTER_WARNING` text), `docs/guides/plugin-author.md` (the deprecation-timeline list), and `docs/guides/consumer-integration.md` (the v0.7 -> v0.8 migration section) to "supported in v0.8.0 through v0.10.0. Earliest error transition is v0.11.0." No behavior change; the warning still fires.
+
+### Fixed
+
+- Stale `pip install pluginforge[fastapi]` prose scrubbed from `README.md` and `examples/README.md`. The `[fastapi]` and `[alembic]` extras were removed in v0.6.0 (commit `aa9a009`) as non-functional shims; the prose lagged for four releases. The new wording installs FastAPI as a normal dep of the consuming application, with a one-line note pointing at the v0.6.0 removal. Both Bibliogon and pluginforge-app-template reported tripping over this during adoption.
+
+### Housekeeping
+
+- `twine` added to `[tool.poetry.group.dev.dependencies]`. `poetry run twine check dist/*` is now reproducible inside the project venv without pipx-or-system-pip. Adding this triggered a `poetry lock` re-resolve of several dev tools (`pytest 9 -> 8.4`, `pre-commit 4.6 -> 3.8`, `pytest-cov 7 -> 5`, `ruff 0.15 -> 0.4`); these were corrections to bring the lockfile back inside the existing caret-pin windows (`pytest = "^8.0"`, etc.) declared in `pyproject.toml`. No constraint changes; the lock had drifted above the declared ranges. Tests + ruff stay green.
+- Release-workflow doc: `cd ..` instruction added to the TestPyPI smoke-install block in `.claude/rules/release-workflow.md`. Closes the methodology loop from the v0.8.0 release where running the smoke-install from inside the repo tree silently leaked the local source onto the import path.
+- `docs/ARCHITECTURE.md` audit closes [#13](https://github.com/astrapi69/pluginforge/issues/13). Document was at v0.5.0 state; updated to reflect v0.6.0 through v0.10.0 surface (`target_application`, `min_app_version`, `on_config_changed`, structured `DiscoveryResult` / `DiscoveryDiff` / `PluginState` / `PluginError` / `PluginInspection`, identity gating, lifecycle visibility, event hooks, config-overlay). Section 7 ("Aktueller Stand") replaced its stale hardcoded test count with a single-source-of-truth pointer block (per `.claude/rules/ai-workflow.md` "Numeric claims verification"). The 7-section structure was sound; this is a content audit, not a structural rewrite.
+
+### Migration notes
+
+- **`merge_app_config` replaces the `_app_config` assignment hack.** Two independent consumers (pluginforge-app-template and AdaptivLearner) had separately developed the same `manager._app_config = merged  # type: ignore[attr-defined]` pattern to overlay user config on top of the YAML-loaded snapshot. Migrate to `manager.merge_app_config(user_overlay, notify=False)` at startup (before `discover_plugins()`) and `manager.merge_app_config(user_overlay)` after Settings-UI writes. The `type: ignore[attr-defined]` block disappears. The private-attribute write keeps working in v0.10.0 but is **slated for removal at v1.0.0**; migrate before then.
+
+- **`refresh_config` callers are unchanged unless they want the new kwarg.** Existing `pm.refresh_config(new_dict)` calls keep their existing notify-active-plugins behavior. Only callers who explicitly pass `notify=False` see the new path.
+
+- **Public-API re-exports are additive.** `from pluginforge.state import FilterReason, ErrorPhase` and `from pluginforge.utils import config_diff` keep working. The new canonical form is `from pluginforge import FilterReason, ErrorPhase, config_diff`.
+
+- **Single-router warning wording is the only docs change for plugin authors.** No code-behavior change; if your plugin emits the deprecation warning today, it still does in v0.10.0. The earliest error-transition is v0.11.0.
+
+- **Severity literal stays private.** Q2 of the design doc explicitly resolved against adding `Severity` to `__all__`. Consumers comparing `error.severity == "warning"` / `== "error"` as plain strings is the intended pattern.
+
+### Test counts (verified)
+
+- Before this release: 325 passed, 1 skipped, 96% coverage on `pluginforge/` (verified at the C1 baseline).
+- After this release: 340 passed, 1 skipped, 96% coverage. Per `.claude/rules/ai-workflow.md` "Numeric claims verification", these numbers come from `poetry run pytest --collect-only -q | tail -5`, `poetry run pytest --tb=no -q | tail -3`, and `poetry run pytest --cov=pluginforge --cov-report=term | tail -3` run at the release commit; future numbers must be re-verified at the release commit and not carried forward from this changelog entry.
+
+### Explicitly NOT shipped in v0.10.0
+
+Per the design doc's "Explicitly NOT in v0.10.0" section: P1.2 Service-Registry (no validated use case), P3.1 Hot-Reload / ZIP unification (no second consumer), P3.2 plugin metrics (no consumer signal), P3.3 bidirectional compatibility matrix (precondition pending), no new `FilterReason` values, no new `PluginState` fields, no new event hooks. These items remain candidates for future releases when a concrete consumer report justifies the surface addition.
+
 ## [0.9.0] - 2026-05-19
 
 Lifecycle visibility release. Two clean legs: richer per-plugin state with an aggregator and event hooks (P1.1), plus the long-deferred hard-filter transition for the v0.7.0 application-identity work originally planned for v0.8.0. See [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) for full design rationale and the resolved open questions.
