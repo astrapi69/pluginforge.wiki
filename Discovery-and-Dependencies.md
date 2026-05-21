@@ -53,7 +53,7 @@ result.by_filter_reason("dependency_unmet")  # list[str]
 result.filtered_out()                         # {name: filter_reason}
 ```
 
-Consumers iterating `result.errors` should filter by `severity` since v0.7.0: the list contains both `severity="error"` (filtered) and `severity="warning"` (recorded but plugin activated) entries.
+Consumers iterating `result.errors` should filter by `severity` since v0.7.0: the list contains both `severity="error"` (filtered) and `severity="warning"` (recorded but plugin activated) entries. **(v0.9.0 update)** The v0.7.0 identity-deprecation warning has been retired; identity-related entries are now `severity="error"` only. Warning entries from other phases (e.g. `api_version` mismatch with default `api_version_severity="warning"`) continue to appear.
 
 ### FilterReason values
 
@@ -65,6 +65,7 @@ Consumers iterating `result.errors` should filter by `severity` since v0.7.0: th
 | `not_enabled` | `enabled` list is set and does not contain this plugin |
 | `disabled` | `disabled` list contains this plugin |
 | `wrong_application` *(v0.7.0)* | Plugin `target_application` mismatches host `app_id` |
+| `missing_target_application` *(v0.9.0)* | Plugin has not declared `target_application` and host has declared `app_id`. Was a deprecation warning in v0.7.0/v0.8.0; v0.9.0 converted to a hard filter. |
 | `incompatible_api_version` | `api_version_severity="error"` and mismatch |
 | `incompatible_app_version` | `app_version_severity="error"` and `app_version < min_app_version` |
 | `dependency_unmet` | Plugin in `depends_on` is not in the active set |
@@ -77,6 +78,7 @@ For the full taxonomy and design rationale, see:
 
 - [docs/design/v0.6.0-plugin-lifecycle.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.6.0-plugin-lifecycle.md)
 - [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md)
+- [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md)
 
 ## Dependency resolution
 
