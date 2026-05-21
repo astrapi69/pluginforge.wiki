@@ -9,7 +9,7 @@ class MinimalPlugin(BasePlugin):
     name = "minimal"
 ```
 
-This is a valid plugin. All lifecycle methods have default implementations. In v0.7.0, plugins without `target_application` produce a deprecation warning; see the next example for the recommended v0.7.0 shape.
+This is a valid plugin. All lifecycle methods have default implementations. Since v0.9.0, plugins without `target_application` are filtered when the host has adopted `app_id`; see the next example for the recommended shape.
 
 ## Minimal Plugin (v0.7.0 recommended)
 

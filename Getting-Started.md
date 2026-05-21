@@ -116,7 +116,7 @@ myapp/
 ## Next Steps
 
 - [BasePlugin](BasePlugin) - All plugin attributes and lifecycle methods
-- [BasePlugin#application-identity-v070](BasePlugin#application-identity-v070) - Identity declaration and the v0.7.0/v0.8.0 contract
+- [BasePlugin#application-identity-v070](BasePlugin#application-identity-v070) - Identity declaration and the identity contract
 - [PluginManager#related-types](PluginManager#related-types) - Structured types (`DiscoveryResult`, `PluginError`, `FilterReason`, etc.) returned by discovery
 - [Lifecycle](Lifecycle) - Full activation pipeline (identity, version, dependency, init, activate)
 - [Configuration](Configuration) - Deep dive into the YAML config system
