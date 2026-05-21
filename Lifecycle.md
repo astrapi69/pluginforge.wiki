@@ -47,10 +47,10 @@ When the host has declared `app_id` and the plugin has declared `target_applicat
 - Mismatch -> filter with `wrong_application`, `PluginError(phase="identity_check", severity="error")`
 
 When the plugin has not declared `target_application`:
-- v0.7.0 emits a deprecation warning regardless of host adoption (`PluginError(severity="warning")`, plugin still activates).
-- **Deferred from v0.8.0 to v0.9.0.** The v0.7.0 warning behavior is preserved in v0.8.0. v0.9.0 is now the target for converting this into a hard filter (`missing_target_application`) for hosts that have adopted `app_id`. Hosts that have not adopted `app_id` remain permissive.
+- If host has declared `app_id`: filter with `missing_target_application`, `PluginError(phase="identity_check", severity="error")` (v0.9.0; was a deprecation warning in v0.7.0/v0.8.0).
+- If host has not declared `app_id`: activate silently. The v0.7.0 deprecation warning was retired in v0.9.0 now that the hard-filter transition has shipped.
 
-See [BasePlugin](BasePlugin#application-identity-v070) for the full behavior matrix.
+See [BasePlugin](BasePlugin#application-identity-v070) for the full behavior matrix and [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) for the transition rationale.
 
 ### 2. Version check
 
@@ -109,13 +109,41 @@ Flow:
 2. i18n cache is refreshed (only if reloading from disk).
 3. For each active plugin: `plugin.app_config` reference is reassigned to the new dict.
 4. For each active plugin: `plugin.on_config_changed(old, new)` is called.
-5. Any exception from `on_config_changed` produces a `PluginError(phase="config_refresh", severity="error")`. The error is collected but does not stop other plugins from being notified. Returned to the caller as `list[PluginError]`.
+5. **(v0.9.0)** For each plugin whose `on_config_changed` returned without raising: `PluginState.last_config_change` is updated to the current UTC time on the unified state tracker, and the `on_config_refreshed(name, old, new)` event hook fires for each registered subscriber.
+6. Any exception from `on_config_changed` produces a `PluginError(phase="config_refresh", severity="error")`. The error is collected and the failing plugin is **skipped for both `last_config_change` and `on_config_refreshed` event firing**. Returned to the caller as `list[PluginError]`.
 
 **Semantics:** lazy. Plugins read `self.config` and `self.app_config` at handler-call time, so changes to the snapshot affect future operations automatically. The `on_config_changed` hook is opt-in for plugins that need to react actively (cache invalidation, reconnecting services, log level changes).
 
 **In-flight work:** the new config applies to future operations, not in-flight ones. Stateful plugins (job managers, open connections) should be designed to either drain or accept that ongoing work uses the old config.
 
-See [PluginManager#refresh_config](PluginManager) and the v0.6.0 design doc for the full rationale.
+See [PluginManager#refresh_config](PluginManager) and the v0.6.0 design doc for the full rationale; see [PluginManager#event-hooks-v090](PluginManager#event-hooks-v090) for the `on_config_refreshed` consumer-side hook (distinct from `on_config_changed`, which is the plugin-side hook).
+
+## Event hooks *(v0.9.0)*
+
+`PluginManager` exposes three registration-based callbacks consumers can subscribe to for observing lifecycle transitions. Each registration returns an idempotent deregistration closure.
+
+```python
+unreg_a = pm.on_plugin_activated(lambda name: ...)
+unreg_d = pm.on_plugin_deactivated(lambda name: ...)
+unreg_c = pm.on_config_refreshed(lambda name, old, new: ...)
+```
+
+- **Fires after success only.** Callbacks invoke after the underlying lifecycle step completed without raising. Failures (activation raise, `on_config_changed` raise, etc.) skip the callback.
+- **Snapshot-at-dispatch semantics.** The subscriber list is snapshotted when an event begins dispatching; callbacks registered during a callback's execution land in the list but fire on the next event, not the current dispatch loop.
+- **Failures swallowed.** A callback that raises is logged at WARNING and the next subscriber still fires; the lifecycle pipeline is unaffected.
+- **LIFO during `deactivate_all`.** When the manager tears down, `on_plugin_deactivated` fires per plugin in reverse-activation order.
+
+See [PluginManager#event-hooks-v090](PluginManager#event-hooks-v090) for the full signatures.
+
+## State observability *(v0.9.0)*
+
+`PluginState` carries three v0.9.0 fields populated by the manager:
+
+- `activated_at: datetime | None` - UTC timestamp set on successful activation. Retained on subsequent `deactivate_plugin` / `deactivate_all` (only `rediscover` removal purges the entry).
+- `last_config_change: datetime | None` - UTC timestamp updated when `refresh_config` notifies this plugin and `on_config_changed` returns without raising. Not updated for plugins whose hook raised or for inactive plugins.
+- `source: Literal["entry_point", "direct_register"] | None` - discovery route. `None` only for plugins named in `enabled` config but never found via entry points (`filter_reason="not_discovered"`).
+
+For a single-call snapshot that includes the state plus config / health / hooks / routes / dependencies, use [`PluginManager.inspect_plugin(name)`](PluginManager#inspect_plugin).
 
 ## Entry-point rediscovery *(v0.6.0)*
 
@@ -160,7 +188,7 @@ Each lifecycle phase is wrapped in error handling. The structured outcome is rec
 | Phase | On failure | `filter_reason` | `PluginError.phase` |
 |-------|------------|-----------------|---------------------|
 | identity check (v0.7.0) | Mismatch | `wrong_application` | `identity_check` |
-| identity check (v0.7.0) | Plugin missing `target_application` | None (warning only) | `identity_check`, `severity="warning"` |
+| identity check (v0.9.0) | Host has `app_id`, plugin missing `target_application` | `missing_target_application` | `identity_check` (was a warning in v0.7.0/v0.8.0) |
 | version check | `api_version_severity="error"` and mismatch | `incompatible_api_version` | `version_check` |
 | version check | `app_version_severity="error"` and below `min_app_version` | `incompatible_app_version` | `version_check` |
 | dependency check | Missing target in `depends_on` | `dependency_unmet` | `dependency_check` |
