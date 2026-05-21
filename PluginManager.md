@@ -1,6 +1,6 @@
 # PluginManager
 
-`PluginManager` is the central class that orchestrates configuration, discovery, lifecycle, hooks, and (since v0.6.0) live config refresh and entry-point rediscovery.
+`PluginManager` is the central class that orchestrates configuration, discovery, lifecycle, hooks, (since v0.6.0) live config refresh and entry-point rediscovery, and (since v0.10.0) explicit config-overlay support via `merge_app_config()`.
 
 ## Constructor
 
@@ -41,8 +41,12 @@ Loads and returns the config for a specific plugin from `config/plugins/{name}.y
 #### `reload_config() -> None`
 Reload `app.yaml` from disk and clear the i18n cache. Active plugins are not notified. For an in-place update that notifies plugins, use `refresh_config()` instead.
 
-#### `refresh_config(new_app_config: dict | None = None) -> list[PluginError]` *(v0.6.0)*
-Replace the app-config snapshot and notify each active plugin via the `on_config_changed(old, new)` hook. With no argument, reloads `app.yaml` from disk and refreshes i18n. With an explicit dict, replaces the snapshot directly.
+#### `refresh_config(new_app_config: dict | None = None, *, notify: bool = True) -> list[PluginError]` *(v0.6.0; `notify` kwarg added v0.10.0)*
+Replace the app-config snapshot and (by default) notify each active plugin via the `on_config_changed(old, new)` hook. With no argument, reloads `app.yaml` from disk and refreshes i18n. With an explicit dict, replaces the snapshot directly.
+
+Set `notify=False` to swap the snapshot without firing `on_config_changed`. Appropriate at startup before `discover_plugins()` when no plugins are active to notify, or when a caller is pushing a pre-computed snapshot and wants to manage notifications separately. The return value is always `[]` under `notify=False`.
+
+**Distinction from `merge_app_config` (v0.10.0):** `refresh_config` REPLACES the entire snapshot. Pre-existing keys not present in `new_app_config` are LOST. Use `merge_app_config` for overlay semantics that preserve unmentioned keys.
 
 Returns a list of `PluginError` entries from plugins whose `on_config_changed` raised. Failures do not stop other plugins from being notified.
 
@@ -53,6 +57,26 @@ for e in errors:
 ```
 
 See [Lifecycle](Lifecycle) for the full notification flow.
+
+#### `merge_app_config(overlay: dict, *, notify: bool = True) -> list[PluginError]` *(v0.10.0)*
+Recursively merge `overlay` onto the current app-config snapshot. Merge semantics: dicts merge recursively; lists, scalars, and `None` replace. Pre-existing keys not mentioned in the overlay are preserved.
+
+When `notify=True` (the default), each active plugin's `on_config_changed(old, new)` is called with the pre- and post-merge snapshots via the same codepath as `refresh_config`. When `notify=False`, the snapshot is updated silently - appropriate at startup before `discover_plugins()` when no plugins are active to notify.
+
+```python
+# Pre-discovery overlay (startup, before discover_plugins):
+pm.merge_app_config(user_overlay_dict, notify=False)
+pm.discover_plugins()
+
+# Post-discovery overlay (Settings UI write, env-var change):
+errors = pm.merge_app_config(secrets_layer)  # notify=True default
+```
+
+**Distinction from `refresh_config`:** `merge_app_config` MERGES an overlay into the existing config; `refresh_config` REPLACES the entire config. The two methods are deliberate alternatives, not aliases.
+
+The internal `_deep_merge` implementation is module-private and NOT exposed as a public utility. Consumers needing custom merge semantics (e.g. lists concatenate instead of replace) pre-compute the merged dict themselves and use `refresh_config(merged_dict, notify=...)`.
+
+**Migration:** v0.10.0 replaces the `manager._app_config = merged  # type: ignore[attr-defined]` pattern used by some downstream consumers. The private-attribute write keeps working through v0.10.0 but is **slated for removal at v1.0.0**.
 
 ### Discovery and Registration
 
@@ -212,7 +236,7 @@ Collect Alembic migration directories from all active plugins.
 The v0.6.0 lifecycle work introduced structured types that surface in the return values and errors of the methods above. v0.7.0 added identity-related values; v0.9.0 added `PluginInspection`.
 
 - `DiscoveryResult` — return of `discover_plugins()` / `register_plugins()`. Fields: `states: dict[str, PluginState]`, `activated: list[str]`, `errors: list[PluginError]`. Helpers: `by_filter_reason(reason)`, `filtered_out()`.
-- `DiscoveryDiff` — return of `rediscover()`. Fields: `added`, `removed`, `unchanged` (all `list[str]`), `states: dict[str, PluginState]`, `errors: list[PluginError]`.
+- `DiscoveryDiff` — return of `rediscover()`. Fields: `added`, `removed`, `unchanged` (all `list[str]`), `states: dict[str, PluginState]`, `errors: list[PluginError]`. Helper *(v0.10.0)*: `by_filter_reason(reason)` parity with `DiscoveryResult`.
 - `PluginState` — per-plugin discovery state. Fields include `name`, `discovered`, `enabled_in_config`, `disabled_in_config`, `activated`, `filter_reason`, `load_error`, plus v0.9.0 `activated_at`, `last_config_change`, `source`.
 - `PluginError` — structured error. Fields: `name`, `phase`, `cause`, `user_facing_message`, `severity`.
 - `PluginInspection` *(v0.9.0)* — return of `inspect_plugin(name)`. Frozen aggregator. Fields: `name`, `version`, `target_application`, `min_app_version`, `state` (full `PluginState`), `config`, `health`, `hooks`, `routes`, `dependencies`.
@@ -224,6 +248,7 @@ For the full taxonomy and semantics, see:
 - [docs/design/v0.6.0-plugin-lifecycle.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.6.0-plugin-lifecycle.md) — introduction of the primitives, return-type widening, version gating.
 - [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) — `wrong_application` and `identity_check` additions.
 - [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) — `PluginInspection`, event hooks, hard-filter transition, `PluginState` timestamps and `source`.
+- [docs/design/v0.10.0-consolidation.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.10.0-consolidation.md) — `merge_app_config`, `refresh_config(notify=)`, `DiscoveryDiff.by_filter_reason`, package-root re-exports (`FilterReason`, `ErrorPhase`, `config_diff`).
 
 ## Complete Usage
 
