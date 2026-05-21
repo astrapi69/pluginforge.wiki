@@ -4,13 +4,13 @@ This page tracks committed directions, future themes, and completed work. It is 
 
 ## Committed direction
 
-### v0.9.0 - Hard application-identity enforcement
+No committed releases at this time. Candidates under evaluation:
 
-Convert the v0.7.0 `target_application` deprecation warning into a hard filter (`FilterReason.missing_target_application`) when the host has adopted `app_id`. Permissive semantics for hosts that have not adopted `app_id` are preserved: those hosts continue to load all plugins without identity validation, mirroring v0.6.0's `min_app_version` / `app_version` pattern.
+- **P1.2 Service-Registry RFC** - cross-plugin service consumption beyond `depends_on`. Originally surfaced in the Bibliogon v0.8.0 brief.
+- **P3.1 Hot-Reload unification** - converge `reload_plugin(name)` and `rediscover()` paths into a single coherent reload story.
+- **P3.2 Plugin metrics** - first-class metrics surface for plugin activation latency, hook-call counts, error rates.
 
-**Timeline:** **Deferred from v0.8.0 to v0.9.0.** v0.8.0 became a stability release (recursion-cascade fix, `pluginforge.testing` namespace, single-router DeprecationWarning, `py.typed`) instead of the identity-enforcement release. The adoption signal from Bibliogon (12 plugins declaring `target_application`) confirms the ecosystem is ready; v0.9.0 is the right vehicle.
-
-**Reference:** [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md), Decision 4 (Migration).
+See [docs/design/v0.8.0-improvements-triage-2026-05-20.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.8.0-improvements-triage-2026-05-20.md) for the triage status of these and other items from the v0.8.0 brief. No timelines are committed; promotion to a release happens when a concrete RFC lands and a maintainer commits to delivery.
 
 ## Future direction (no scheduling)
 
@@ -46,6 +46,7 @@ The v0.6.0 milestone in the wiki Roadmap originally tracked semver-with-labels d
 
 | Version | Feature |
 |---------|---------|
+| v0.9.0 | Two legs. **Lifecycle visibility (P1.1):** `PluginState.activated_at` / `last_config_change` / `source` fields; `PluginInspection` frozen dataclass + `PluginManager.inspect_plugin(name)` aggregator; three event hooks (`on_plugin_activated`, `on_plugin_deactivated`, `on_config_refreshed`) with deregistration-closure pattern. **Hard-filter transition (deferred from v0.8.0):** `FilterReason.missing_target_application`; `_check_identity` returns hard error for the host-has-`app_id` + plugin-missing-target row; v0.7.0 deprecation warning retired. Permissive semantics preserved for hosts without `app_id`. See [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md). |
 | v0.8.0 | Stability and tooling: idempotent `mount_plugin_routes` (closes the v0.7.0 recursion cascade on long pytest sweeps), `pluginforge.testing` namespace (`IsolatedPluginManager`, `MockPlugin`), single-router `DeprecationWarning` on multi-router plugins, PEP 561 `py.typed` marker, consumer-integration guide, plugin-author guide (skeleton). See [docs/design/v0.8.0-improvements-triage-2026-05-20.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.8.0-improvements-triage-2026-05-20.md). |
 | v0.7.0 | Application identity gating: `target_application` on `BasePlugin`, `app_id` on `PluginManager`, `FilterReason.wrong_application`, `ErrorPhase.identity_check`, v0.7.0 deprecation warning path |
 | v0.6.1 | Packaging hygiene: PEP 621 `[project]` table migration, removed broken `[fastapi]` / `[alembic]` extras, Development Status bumped to Beta |
