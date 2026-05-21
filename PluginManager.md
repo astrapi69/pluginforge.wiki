@@ -24,7 +24,7 @@ PluginManager(
 | `app_version` | Host application version. When set, plugins declaring `min_app_version` are gated against this minimum (v0.6.0). When `None`, `min_app_version` declarations are ignored. |
 | `api_version_severity` | `"warning"` (default) logs and proceeds on `api_version` mismatch; `"error"` filters with `incompatible_api_version`. (v0.6.0) |
 | `app_version_severity` | `"error"` (default) filters when `app_version < min_app_version` with `incompatible_app_version`; `"warning"` logs and proceeds. (v0.6.0) |
-| `app_id` | Host application identifier. When set, plugins declaring `target_application` are validated against this value; mismatches filter with `wrong_application` (v0.7.0). When `None`, plugin identity claims are not validated (back-compat). |
+| `app_id` | Host application identifier. When set, plugins declaring `target_application` are validated against this value; mismatches filter with `wrong_application` (v0.7.0), and plugins not declaring `target_application` filter with `missing_target_application` (v0.9.0). When `None`, plugin identity claims are not validated (back-compat). |
 
 On creation, the manager loads `app.yaml`, creates a `pluggy.PluginManager` with the configured `entry_point_group`, initializes the lifecycle tracker, and initializes i18n with the configured `default_language`.
 
@@ -145,6 +145,48 @@ Hook names implemented by a specific plugin.
 #### `get_all_hook_names() -> list[str]`
 All registered hook spec names.
 
+#### `inspect_plugin(name: str) -> PluginInspection | None` *(v0.9.0)*
+Aggregate state, config, health, hooks, routes, and identity for a plugin into a single frozen `PluginInspection` snapshot. Single-call replacement for the union of `get_plugin` / `get_last_discovery_result().states[name]` / `get_plugin_hooks(name)` / `plugin.health()` / `plugin.config`. Returns `None` if the plugin name is not known to this manager (never initialized, or purged by `rediscover` removal / `reload_plugin`).
+
+Plugin-instance fields (`version`, `config`, `health`, `routes`, `hooks`) are populated when an instance is reachable via the lifecycle. For plugins filtered before initialization (e.g. `wrong_application`, `missing_target_application`, `not_enabled`), those fields carry safe defaults; the `state` field always reflects the real filter outcome.
+
+```python
+inspection = pm.inspect_plugin("export")
+if inspection is None:
+    return  # unknown plugin
+print(f"Active: {inspection.state.activated}, activated_at: {inspection.state.activated_at}")
+print(f"Source: {inspection.state.source}, hooks: {inspection.hooks}")
+print(f"Health: {inspection.health}")
+```
+
+### Event Hooks *(v0.9.0)*
+
+Registration-based callbacks for observing lifecycle transitions. Each registration returns an idempotent deregistration closure: calling it removes the callback. Callbacks fire after the lifecycle step completes successfully; failures inside a callback are logged at WARNING and swallowed so they cannot break the lifecycle pipeline. The subscriber list is snapshotted at dispatch start, so callbacks registered during another callback's execution fire on the next event, not the current dispatch loop.
+
+#### `on_plugin_activated(callback: Callable[[str], None]) -> Callable[[], None]`
+Register a callback fired after each successful plugin activation. Callback receives the plugin name.
+
+```python
+def log_activation(name: str) -> None:
+    metrics.increment("plugin.activated", tags={"name": name})
+
+unreg = pm.on_plugin_activated(log_activation)
+# Later: unreg() to stop receiving events.
+```
+
+#### `on_plugin_deactivated(callback: Callable[[str], None]) -> Callable[[], None]`
+Register a callback fired after each successful deactivation (including LIFO traversal during `deactivate_all`). Callback receives the plugin name.
+
+#### `on_config_refreshed(callback: Callable[[str, dict, dict], None]) -> Callable[[], None]`
+Register a callback fired per plugin whose `on_config_changed` completed without raising during `refresh_config`. Callback receives `(plugin_name, old_app_config, new_app_config)`.
+
+```python
+def log_config_refresh(name: str, old: dict, new: dict) -> None:
+    print(f"{name} reacted to config change")
+
+pm.on_config_refreshed(log_config_refresh)
+```
+
 ### Extensions
 
 #### `get_extensions(extension_point: type) -> list[BasePlugin]`
@@ -167,19 +209,21 @@ Collect Alembic migration directories from all active plugins.
 
 ## Related Types
 
-The v0.6.0 lifecycle work introduced structured types that surface in the return values and errors of the methods above:
+The v0.6.0 lifecycle work introduced structured types that surface in the return values and errors of the methods above. v0.7.0 added identity-related values; v0.9.0 added `PluginInspection`.
 
 - `DiscoveryResult` — return of `discover_plugins()` / `register_plugins()`. Fields: `states: dict[str, PluginState]`, `activated: list[str]`, `errors: list[PluginError]`. Helpers: `by_filter_reason(reason)`, `filtered_out()`.
 - `DiscoveryDiff` — return of `rediscover()`. Fields: `added`, `removed`, `unchanged` (all `list[str]`), `states: dict[str, PluginState]`, `errors: list[PluginError]`.
-- `PluginState` — per-plugin discovery state. Fields include `name`, `discovered`, `enabled_in_config`, `disabled_in_config`, `activated`, `filter_reason`, `load_error`.
+- `PluginState` — per-plugin discovery state. Fields include `name`, `discovered`, `enabled_in_config`, `disabled_in_config`, `activated`, `filter_reason`, `load_error`, plus v0.9.0 `activated_at`, `last_config_change`, `source`.
 - `PluginError` — structured error. Fields: `name`, `phase`, `cause`, `user_facing_message`, `severity`.
-- `FilterReason` — Literal of nine values explaining why a plugin was not activated.
+- `PluginInspection` *(v0.9.0)* — return of `inspect_plugin(name)`. Frozen aggregator. Fields: `name`, `version`, `target_application`, `min_app_version`, `state` (full `PluginState`), `config`, `health`, `hooks`, `routes`, `dependencies`.
+- `FilterReason` — Literal of ten values explaining why a plugin was not activated (v0.9.0 added `missing_target_application`).
 - `ErrorPhase` — Literal of seven values identifying which lifecycle phase emitted an error.
 
 For the full taxonomy and semantics, see:
 
 - [docs/design/v0.6.0-plugin-lifecycle.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.6.0-plugin-lifecycle.md) — introduction of the primitives, return-type widening, version gating.
 - [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) — `wrong_application` and `identity_check` additions.
+- [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) — `PluginInspection`, event hooks, hard-filter transition, `PluginState` timestamps and `source`.
 
 ## Complete Usage
 
