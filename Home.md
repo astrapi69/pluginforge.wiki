@@ -14,6 +14,7 @@ PluginForge wraps [pluggy](https://pluggy.readthedocs.io/) and adds the layers t
 - [Lifecycle](Lifecycle) - Init, activate, deactivate state machine
 - [Hooks](Hooks) - pluggy hook integration
 - [Extensions](Extensions) - Extension point pattern
+- [Cross-Plugin Communication](Cross-Plugin-Communication) - Patterns for plugins to interact
 - [FastAPI Integration](FastAPI-Integration) - Mounting plugin routes
 - [Alembic Integration](Alembic-Integration) - Plugin database migrations
 - [i18n](i18n) - Internationalization
