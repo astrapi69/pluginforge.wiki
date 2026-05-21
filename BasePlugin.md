@@ -154,19 +154,31 @@ class BibliogonPlugin(BasePlugin):
     target_application = "bibliogon"   # v0.7.0
 ```
 
-| Plugin `target_application` | Host `app_id` | Outcome |
+| Plugin `target_application` | Host `app_id` | Outcome (v0.9.0) |
 |---|---|---|
 | `"bibliogon"` | `"bibliogon"` | Activate |
 | `"bibliogon"` | `"adaptivlearner"` | **Filter** with `wrong_application` |
 | `"bibliogon"` | not declared | Activate (claim unvalidated, plugins remain loaded) |
-| not declared | `"bibliogon"` | Activate + v0.7.0 deprecation warning |
-| not declared | not declared | Activate + v0.7.0 deprecation warning |
+| not declared | `"bibliogon"` | **Filter** with `missing_target_application` *(v0.9.0; was a deprecation warning in v0.7.0/v0.8.0)* |
+| not declared | not declared | Activate (silent; v0.7.0 deprecation warning retired in v0.9.0) |
 
-**v0.7.0 deprecation warning.** Plugins without `target_application` emit a `PluginError(phase="identity_check", severity="warning")` recorded in `DiscoveryResult.errors` and logged via `logger.warning`:
+**Hard-filter transition (shipped v0.9.0).** Plugins without `target_application` are filtered with `PluginError(phase="identity_check", severity="error")` and `filter_reason="missing_target_application"` when the host has adopted `app_id`. The user-facing message references the host's `app_id` and tells the author what to declare:
 
-> Plugin 'X' does not declare target_application. Hosts adopting app_id in v0.8.0 or later will filter this plugin. Authors should add target_application to remain compatible with identity-aware hosts.
+> Plugin 'X' does not declare target_application. Activation refused by host 'my-app'; declare `target_application = "my-app"` in the plugin class.
 
-**Hard-filter transition (deferred from v0.8.0 to v0.9.0).** v0.8.0 preserved the v0.7.0 warning behavior intact; v0.9.0 is now the target for converting the warning into a hard filter (`missing_target_application`) for any host that has adopted `app_id`. Hosts that have not adopted `app_id` remain permissive: their plugins continue to load without identity validation. This mirrors the v0.6.0 `min_app_version` / `app_version` pattern: identity protection is opt-in for the host. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for full design rationale.
+Hosts that have not adopted `app_id` remain permissive: their plugins continue to load without identity validation, and the v0.7.0 deprecation warning has been retired in v0.9.0. This mirrors the v0.6.0 `min_app_version` / `app_version` pattern: identity protection is opt-in for the host. See [docs/design/v0.7.0-application-identity.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.7.0-application-identity.md) for the original design rationale, and [docs/design/v0.9.0-lifecycle-visibility.md](https://github.com/astrapi69/pluginforge/blob/main/docs/design/v0.9.0-lifecycle-visibility.md) for the as-shipped behavior.
+
+## Inspecting a plugin at runtime
+
+For the full state of a plugin (lifecycle state, config snapshot, health, hooks, routes, identity), use `PluginManager.inspect_plugin(name)` rather than threading multiple accessors:
+
+```python
+inspection = pm.inspect_plugin("export")
+# inspection.state.activated, inspection.state.activated_at,
+# inspection.config, inspection.health, inspection.hooks, ...
+```
+
+See [PluginManager#inspect_plugin](PluginManager#inspect_plugin) for the full surface.
 
 ## Complete Example (v0.7.0 best practice)
 
